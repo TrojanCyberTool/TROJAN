@@ -2,7 +2,6 @@
   <img src="public/assets/trojan-logo.png" alt="TROJAN horse logo" width="180">
   <h1>TROJAN</h1>
   <p><strong>Local-first security intelligence and system tools for your desktop.</strong></p>
-  <img src="public/assets/trojan-mane.png" alt="TROJAN red mane artwork" width="420">
 </div>
 
 TROJAN is a desktop application for inspecting local system information, running tools you choose, and working with locally hosted AI models. It is built with React, Vite, and Tauri. TROJAN has no cloud backend; desktop capabilities run on your computer.
