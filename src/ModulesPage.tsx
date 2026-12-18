@@ -310,8 +310,8 @@ function NetworkOverview() {
   </article>
 }
 
-export default function ModulesPage({ monitor }: { monitor: LocalMonitorState }) {
-  const [selected, setSelected] = useState<ModuleId | null>(null)
+export default function ModulesPage({ monitor, initialSelected }: { monitor: LocalMonitorState; initialSelected?: ModuleId }) {
+  const [selected, setSelected] = useState<ModuleId | null>(initialSelected ?? null)
   const module = modules.find(item => item.id === selected)
   const Icon = module?.icon
 

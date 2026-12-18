@@ -12,6 +12,22 @@ use sysinfo::{Networks, System};
 use tauri::{AppHandle, Manager, State};
 
 mod taskbar;
+#[cfg(target_os = "windows")]
+mod credentials;
+#[cfg(not(target_os = "windows"))]
+mod credentials {
+    pub fn store_api_key(_: &str, _: &str) -> Result<(), String> {
+        Err("Secure AI API key storage is currently available only on Windows.".to_string())
+    }
+
+    pub fn read_api_key(_: &str) -> Result<Option<String>, String> {
+        Err("Secure AI API key storage is currently available only on Windows.".to_string())
+    }
+
+    pub fn delete_api_key(_: &str) -> Result<(), String> {
+        Err("Secure AI API key storage is currently available only on Windows.".to_string())
+    }
+}
 
 const MAX_PROJECT_FILES: usize = 50;
 const MAX_PROJECT_FILE_BYTES: usize = 256 * 1024;
@@ -693,6 +709,21 @@ fn request_graceful_app_close(pid: u32) -> Result<(), String> {
     taskbar::request_graceful_app_close(pid)
 }
 
+#[tauri::command]
+fn store_ai_api_key(provider_id: String, api_key: String) -> Result<(), String> {
+    credentials::store_api_key(&provider_id, &api_key)
+}
+
+#[tauri::command]
+fn read_ai_api_key(provider_id: String) -> Result<Option<String>, String> {
+    credentials::read_api_key(&provider_id)
+}
+
+#[tauri::command]
+fn delete_ai_api_key(provider_id: String) -> Result<(), String> {
+    credentials::delete_api_key(&provider_id)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(Mutex::new(System::new_all()))
@@ -708,7 +739,10 @@ pub fn run() {
             run_terminal_command,
             run_python_module,
             get_taskbar_apps,
-            request_graceful_app_close
+            request_graceful_app_close,
+            store_ai_api_key,
+            read_ai_api_key,
+            delete_ai_api_key
         ])
         .run(tauri::generate_context!())
         .expect("error while running TROJAN desktop application");

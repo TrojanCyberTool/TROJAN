@@ -103,7 +103,7 @@ export default function AIAnalystPage() {
       return
     }
 
-    const connection = { id: crypto.randomUUID(), name, endpoint }
+    const connection: OllamaConnection = { id: crypto.randomUUID(), name, endpoint, provider: 'ollama' }
     if (!saveConnections([...connections, connection])) return
     setSelectedId(connection.id)
     setModel('')

@@ -23,6 +23,7 @@ type Page =
   | 'JSON Studio' | 'Regex Lab' | 'Encoder Lab' | 'Diff Viewer'
   | 'System Monitor' | 'Process Explorer' | 'Network Tools' | 'File Explorer'
   | 'Digital Footprint' | 'Security Toolkit' | 'Port Inspector' | 'DNS Lookup'
+  | 'Kali Tools'
   | 'My Modules' | 'Module Marketplace' | 'Module Builder'
   | 'Modules' | 'Projects' | 'Integrations' | 'Reports' | 'Activity Logs' | 'Settings'
 
@@ -61,6 +62,9 @@ const navigationSections: { title: string; items: { label: Page; icon: LucideIco
     { label: 'Security Toolkit', icon: ShieldCheck, status: 'unavailable' },
     { label: 'Port Inspector', icon: Network, status: 'unavailable' },
     { label: 'DNS Lookup', icon: Radio, status: 'unavailable' },
+  ] },
+  { title: 'KALI TOOLS • PLANNED', items: [
+    { label: 'Kali Tools', icon: Terminal, status: 'unavailable' },
   ] },
   { title: 'EXTENSIONS', items: [
     { label: 'My Modules', icon: FolderGit2 },
@@ -364,7 +368,7 @@ function Overview({ monitor, onNavigate }: { monitor: LocalMonitorState; onNavig
     </div>
     <div className="overview-grid">
       <article className="panel chart-panel"><PanelTitle title="CPU & Memory" eyebrow={live ? 'Live readings • 2 second refresh' : 'Live history unavailable'}><span className={live ? 'live-range' : 'monitor-state-label'}>{live ? 'LIVE' : 'WAITING'}</span></PanelTitle>
-        <div className="chart-wrap">{live && chartData.length > 0 ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData} margin={{top:12,right:8,left:-20,bottom:0}}><defs><linearGradient id="cpuFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#f02738" stopOpacity={.3}/><stop offset="100%" stopColor="#f02738" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#252830" strokeDasharray="3 6" vertical={false}/><XAxis dataKey="time" interval={Math.max(1, Math.floor(chartData.length / 6))} stroke="#686e78" tickLine={false} axisLine={false} fontSize={9}/><YAxis domain={[0,100]} stroke="#686e78" tickLine={false} axisLine={false} fontSize={9} unit="%"/><Tooltip contentStyle={{background:'#17191e',border:'1px solid #252830',borderRadius:4,fontSize:10}} formatter={(value: number) => [`${value.toFixed(1)}%`]}/><Area type="monotone" dataKey="cpu" stroke="#f02738" strokeWidth={2} fill="url(#cpuFill)" name="CPU usage" isAnimationActive animationDuration={1200} animationEasing="linear" dot={false}/><Area type="monotone" dataKey="memory" stroke="#20c987" strokeWidth={2} fill="none" name="Memory usage" isAnimationActive animationDuration={1200} animationEasing="linear" dot={false}/></AreaChart></ResponsiveContainer> : <div className="monitor-chart-empty">{unavailable}</div>}</div>
+        <div className="chart-wrap">{live && chartData.length > 0 ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData} margin={{top:12,right:8,left:-20,bottom:0}}><defs><linearGradient id="cpuFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--trojan-accent)" stopOpacity={.3}/><stop offset="100%" stopColor="var(--trojan-accent)" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#252830" strokeDasharray="3 6" vertical={false}/><XAxis dataKey="time" interval={Math.max(1, Math.floor(chartData.length / 6))} stroke="#686e78" tickLine={false} axisLine={false} fontSize={9}/><YAxis domain={[0,100]} stroke="#686e78" tickLine={false} axisLine={false} fontSize={9} unit="%"/><Tooltip contentStyle={{background:'#17191e',border:'1px solid #252830',borderRadius:4,fontSize:10}} formatter={(value: number) => [`${value.toFixed(1)}%`]}/><Area type="monotone" dataKey="cpu" stroke="var(--trojan-accent)" strokeWidth={2} fill="url(#cpuFill)" name="CPU usage" isAnimationActive animationDuration={1200} animationEasing="linear" dot={false}/><Area type="monotone" dataKey="memory" stroke="#20c987" strokeWidth={2} fill="none" name="Memory usage" isAnimationActive animationDuration={1200} animationEasing="linear" dot={false}/></AreaChart></ResponsiveContainer> : <div className="monitor-chart-empty">{unavailable}</div>}</div>
         <div className="chart-legend">{live ? <><span><i className="red"/>CPU usage</span><span><i className="green"/>Memory usage</span><em>Last 2 minutes</em></> : <span>No live samples</span>}</div>
       </article>
       <article className="panel system-info-panel"><PanelTitle title="This computer" eyebrow={live ? 'Read-only host details' : 'Monitor status'}/><div className="system-facts">
@@ -385,7 +389,16 @@ function PanelTitle({title,eyebrow,children}:{title:string;eyebrow:string;childr
   return <header className="panel-title"><div><span>{eyebrow}</span><h2>{title}</h2></div>{children}</header>
 }
 function StandardPage({ page, monitor, theme, onThemeChange }: { page: Page; monitor: LocalMonitorState; theme: TrojanTheme; onThemeChange: (theme: TrojanTheme) => void }) {
-  if (page === 'Modules' || page === 'My Modules' || page === 'System Monitor' || page === 'Process Explorer' || page === 'Network Tools') return <ModulesPage monitor={monitor}/>
+  if (page === 'Modules' || page === 'My Modules' || page === 'System Monitor' || page === 'Process Explorer' || page === 'Network Tools') {
+    const initialSelected = page === 'My Modules'
+      ? 'Script Modules'
+      : page === 'System Monitor' || page === 'Process Explorer'
+        ? page
+        : page === 'Network Tools'
+          ? 'Network Overview'
+          : undefined
+    return <ModulesPage key={page} monitor={monitor} initialSelected={initialSelected}/>
+  }
   if (page === 'Terminal') return <TerminalPage/>
   if (page === 'UnfilteredAI') return <AIWorkbenchPage/>
   if (page === 'JSON Studio') return <JSONStudioPage/>
@@ -396,12 +409,15 @@ function StandardPage({ page, monitor, theme, onThemeChange }: { page: Page; mon
 }
 
 function UnavailableWorkspacePage({ page }: { page: Page }) {
+  const isKaliWorkspace = page === 'Kali Tools'
   return <>
-    <div className="page-heading"><div><p>NATIVE SERVICE NOT CONFIGURED</p><h1>{page}</h1></div></div>
+    <div className="page-heading"><div><p>{isKaliWorkspace ? 'PLANNED • NOT OPERATIONAL' : 'NATIVE SERVICE NOT CONFIGURED'}</p><h1>{page}</h1></div></div>
     <article className="panel unavailable-workspace">
       <ShieldCheck/>
-      <h2>Workspace ready for integration</h2>
-      <p>This workspace is registered in TROJAN’s navigation, but its backend or provider has not been implemented yet. No results are simulated.</p>
+      <h2>{isKaliWorkspace ? 'Kali integration is planned' : 'Workspace ready for integration'}</h2>
+      <p>{isKaliWorkspace
+        ? 'No Kali environment is configured and no Kali commands or tools run here. This placeholder reserves a section for a future, explicitly configured integration.'
+        : 'This workspace is registered in TROJAN’s navigation, but its backend or provider has not been implemented yet. No results are simulated.'}</p>
     </article>
   </>
 }

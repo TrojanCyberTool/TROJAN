@@ -1,85 +1,87 @@
-<div align="center">
-  <img src="public/assets/trojan-logo.png" alt="TROJAN horse logo" width="180">
-  <h1>TROJAN</h1>
-  <p><strong>Local-first security intelligence and system tools for your desktop.</strong></p>
-</div>
+# TROJAN
 
-TROJAN is a desktop application for inspecting local system information, running tools you choose, and working with locally hosted AI models. It is built with React, Vite, and Tauri. TROJAN has no cloud backend; desktop capabilities run on your computer.
+TROJAN is a Windows desktop workspace for local system monitoring, practical developer utilities, and AI-assisted project drafting. It combines a React and TypeScript interface with native Windows capabilities powered by Tauri and Rust.
 
-> **Beta software:** TROJAN is under active development. Review each action and file before approving it, especially scripts, terminal commands, and generated project drafts.
+> **Early release — v0.1.** Some navigation entries are planned placeholders, not active tools. Review commands and generated files before approving them.
 
-## What you can do
+## Features
 
-### Monitor your computer
+### Overview and system tools
 
-The Overview page displays live, read-only host information in the desktop app, including CPU and memory usage, process count, uptime, host name, and operating system. TROJAN does not invent or simulate native system readings. The browser preview cannot access these operating-system details.
+- **Overview** — live CPU and memory readings, process count, uptime, host details, and a CPU history chart. Readings come from the local system monitor; browser preview mode does not fabricate desktop metrics.
+- **System Monitor** — aggregate host health and memory usage.
+- **Process Explorer** — read-only process listing with CPU, memory, process ID, and executable name.
+- **File Inspector** — calculate a SHA-256 hash for one file selected by the user.
+- **Dependency Auditor** — review npm dependency declarations against a lockfile offline; it makes no CVE claims.
+- **Network Tools** — view network interfaces and aggregate byte counters.
+- **Taskbar** — inspect visible, titled windows for the current user and request a normal close after confirmation. It does not force-terminate processes.
 
-### Use built-in tools and your own modules
+### Developer workspaces
 
-The Modules page includes five local tools:
+- **Terminal** — run a PowerShell command after reviewing and confirming it. Commands execute as the signed-in Windows user, in a separate process, with execution and output limits.
+- **My Modules** — import, write, and save JavaScript or Python modules, then run them manually after confirmation. Classic JavaScript modules use a time-limited Web Worker; ES module imports are not supported. Python requires the Windows `py.exe` launcher.
+- **JSON Studio** — format and minify JSON, validate syntax, browse a searchable tree, compare documents, open local files, copy content, and export JSON.
+- **Projects** — browse project drafts explicitly approved and saved to TROJAN's application-data directory.
 
-- **System Monitor** — view aggregate system readings.
-- **Process Explorer** — inspect process information in read-only mode.
-- **File Inspector** — calculate a SHA-256 hash for a file you select.
-- **Dependency Auditor** — review npm dependency information offline.
-- **Network Overview** — view aggregate network counters.
+### UnfilteredAI
 
-You can also import, write, and save JavaScript or Python modules, then run them manually. Classic JavaScript modules run in a time-limited Web Worker; modules that use ES module imports are not supported by that runner. Python modules require the Windows Python launcher (`py.exe`) and run with the permissions of your Windows account. TROJAN asks you to confirm before running a module.
+UnfilteredAI supports:
 
-### Run a PowerShell command
+- **Ollama** — connect to a loopback Ollama service, list installed models, download models through Ollama, and chat locally.
+- **OpenAI-compatible APIs** — configure an HTTPS API endpoint and browse its available models. HTTP is accepted only for loopback endpoints.
+- **Project drafts** — ask a model to create a project draft, inspect every file, and explicitly approve saving it. TROJAN does not run generated projects.
+- **Local chat history** — search, export, copy, and remove conversations.
 
-The Terminal page lets you enter a PowerShell command, review it, and confirm before execution. Each confirmed command runs as your Windows user in a separate process, with execution-time and output limits. PowerShell can still access or change resources that your account is allowed to use.
+Ollama is optional and installed separately. API keys are stored in Windows Credential Manager rather than browser storage. Prompts are sent only to the selected Ollama service or API endpoint. Chat history and provider settings are stored unencrypted in the current TROJAN profile.
 
-### Work with local AI
+### Appearance and navigation
 
-The AI Workbench connects to an Ollama service on your computer. You can chat with models you have installed locally and ask TROJAN to draft project files. Drafts are validated and shown for review before you approve saving them; TROJAN does not execute generated projects.
+- **Theme settings** — choose an accent-color preset or custom color, dark/light/system appearance, surface contrast, and interface density. Settings are saved in the current browser profile.
+- **Quick access and navigation** — move between workspaces, search navigation, and pin frequently used sections.
 
-Ollama and its models are optional and must be installed separately. TROJAN accepts loopback Ollama endpoints only. Prompts are sent to the local Ollama service you select; system metrics are not sent automatically.
+## Planned and unavailable sections
 
-### Browse saved projects and visible windows
+The navigation includes future workspace placeholders such as Automation, Knowledge Base, Code Playground, API Playground, Database Studio, Git Studio, Regex Lab, Encoder Lab, File Explorer, Security Toolkit, and other integrations. They are not operational in v0.1.
 
-- **Projects** lists approved project files saved in TROJAN's application-data directory.
-- **Taskbar** lists visible, titled windows belonging to your user account. After confirmation, TROJAN requests a normal close. It does not force-terminate processes or close background services.
+**Kali Tools is planned only.** TROJAN does not configure a Kali environment or execute Kali commands or tools.
 
-## Get TROJAN
+## Privacy and permissions
 
-Visit [GitHub Releases](https://github.com/TrojanCyberTool/TROJAN/releases) for published builds. Download an installer only if a release for your platform is available, and review the release notes before installing.
+- TROJAN has no cloud backend. Network requests occur only when you use a configured local Ollama endpoint or API provider.
+- Ollama connections, provider metadata, conversations, and theme settings are stored in browser profile storage. API keys are kept separately in Windows Credential Manager.
+- Saved projects and script modules are stored in the user's TROJAN application-data directory.
+- Terminal commands and modules run only after user confirmation and with the Windows account's permissions.
+- Generated project drafts are validated and shown for review before saving. TROJAN never executes them automatically.
+- TROJAN leaves old records from the retired Investigations page untouched in browser storage under `trojan.investigations.v1`; the current app neither displays nor deletes those records.
 
-## Try the browser preview
+## Install or build
 
-The browser version is useful for previewing the interface, but it does not have access to native host telemetry, process enumeration, network counters, or desktop project storage. TROJAN marks desktop-only features as unavailable rather than showing fabricated data.
+Download available Windows installers from [GitHub Releases](https://github.com/TrojanCyberTool/TROJAN/releases). Review release notes before installing.
 
-To run the browser preview from a local checkout, use Node.js and npm:
+To run a local browser preview or build the frontend, install Node.js and npm, then run:
 
 ```powershell
 npm install
 npm run dev
 ```
 
-Open the local address printed by Vite. To create a production browser build, run:
+Open the local address printed by Vite. Browser preview mode cannot access Windows telemetry, process enumeration, network counters, Credential Manager, or desktop project storage.
+
+Create a production frontend build with:
 
 ```powershell
 npm run build
 ```
 
-## Data, privacy, and permissions
+Create the Windows desktop installer with the Tauri CLI and Rust toolchain installed:
 
-- TROJAN has no cloud backend. AI prompts go only to the loopback Ollama service you select.
-- Ollama connection settings and chat history are stored unencrypted in the current browser profile.
-- Project files and saved script modules are stored unencrypted in TROJAN's per-user application-data directory.
-- Script modules and terminal commands run only after you select and confirm them. They run with the permissions of your Windows account.
-- Generated project drafts are saved only after you review and approve them. They are never run automatically.
-- TROJAN leaves old records from the retired Investigations page untouched in browser storage under `trojan.investigations.v1`; the current app does not display or delete those records.
+```powershell
+npm run tauri:build
+```
 
 ## Project checks
-
-The repository includes these validation commands:
 
 ```powershell
 npm run build
 npm run lint
 ```
-
-## Artwork
-
-The TROJAN logo artwork is in [`public/assets`](public/assets).

@@ -3,12 +3,16 @@ import {
   Bot, Check, ChevronDown, Copy, Download, FileCode2, FolderGit2, Plus, RefreshCw, Search, Send, Trash2,
 } from 'lucide-react'
 import {
-  fetchOllamaModels,
-  generateOllamaProjectDraft,
+  deleteAIProviderKey,
+  fetchProviderModels,
+  generateAIProjectDraft,
   loadOllamaConnections,
+  normalizeOpenAIEndpoint,
   normalizeOllamaEndpoint,
+  pullOllamaModel,
   saveOllamaConnections,
-  sendOllamaMessage,
+  sendAIMessage,
+  storeAIProviderKey,
   type OllamaChatMessage,
   type OllamaConnection,
   type OllamaModel,
@@ -196,8 +200,14 @@ export default function AIWorkbenchPage() {
   const [addingConnection, setAddingConnection] = useState(false)
   const [draftConnectionName, setDraftConnectionName] = useState('')
   const [draftEndpoint, setDraftEndpoint] = useState('http://127.0.0.1:11434')
+  const [draftProvider, setDraftProvider] = useState<OllamaConnection['provider']>('ollama')
+  const [draftApiKey, setDraftApiKey] = useState('')
   const [connectionFormError, setConnectionFormError] = useState('')
   const [connectionNotice, setConnectionNotice] = useState('')
+  const [pullModelName, setPullModelName] = useState('')
+  const [pullProgress, setPullProgress] = useState('')
+  const [pullError, setPullError] = useState('')
+  const [pullingModel, setPullingModel] = useState(false)
   const [prompt, setPrompt] = useState('')
   const [projectMode, setProjectMode] = useState(false)
   const [sending, setSending] = useState(false)
@@ -251,10 +261,10 @@ export default function AIWorkbenchPage() {
   const checkConnection = async (connection: OllamaConnection) => {
     setConnectionStatuses(current => ({
       ...current,
-      [connection.id]: { state: 'checking', detail: 'Checking local Ollama…' },
+      [connection.id]: { state: 'checking', detail: `Checking ${connection.provider === 'ollama' ? 'Ollama' : 'API'} provider…` },
     }))
     try {
-      const models = await fetchOllamaModels(connection)
+      const models = await fetchProviderModels(connection)
       setModelsByConnection(current => ({ ...current, [connection.id]: models }))
       setSelectedModelByConnection(current => ({
         ...current,
@@ -270,7 +280,7 @@ export default function AIWorkbenchPage() {
         },
       }))
     } catch (error) {
-      console.error(`Could not connect to Ollama at ${connection.endpoint}.`, error)
+      console.error(`Could not connect to the AI provider at ${connection.endpoint}.`, error)
       setConnectionStatuses(current => ({
         ...current,
         [connection.id]: { state: 'error', detail: describeError(error) },
@@ -296,38 +306,70 @@ export default function AIWorkbenchPage() {
     return true
   }
 
-  const addConnection = (event: FormEvent<HTMLFormElement>) => {
+  const addConnection = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setConnectionFormError('')
     const name = draftConnectionName.trim()
     if (!name) {
-      setConnectionFormError('Give this local Ollama connection a name.')
+      setConnectionFormError('Give this AI provider a name.')
       return
     }
     let endpoint: string
     try {
-      endpoint = normalizeOllamaEndpoint(draftEndpoint)
+      endpoint = draftProvider === 'ollama'
+        ? normalizeOllamaEndpoint(draftEndpoint)
+        : normalizeOpenAIEndpoint(draftEndpoint)
     } catch (error) {
       setConnectionFormError(describeError(error))
       return
     }
-    if (connections.some(connection => connection.endpoint === endpoint)) {
-      setConnectionFormError('A connection to this Ollama endpoint already exists.')
+    if (connections.some(connection => connection.endpoint === endpoint && connection.provider === draftProvider)) {
+      setConnectionFormError('A connection to this endpoint already exists.')
       return
     }
-    const connection = { id: crypto.randomUUID(), name, endpoint }
-    if (!saveConnections([...connections, connection])) return
+    const connection: OllamaConnection = {
+      id: crypto.randomUUID(),
+      name,
+      endpoint,
+      provider: draftProvider,
+      apiKeyConfigured: draftProvider === 'openai-compatible' && !!draftApiKey.trim(),
+    }
+    try {
+      if (connection.apiKeyConfigured) await storeAIProviderKey(connection.id, draftApiKey)
+    } catch (error) {
+      setConnectionFormError(describeError(error))
+      return
+    }
+    if (!saveConnections([...connections, connection])) {
+      if (connection.apiKeyConfigured) {
+        try {
+          await deleteAIProviderKey(connection.id)
+        } catch (error) {
+          setConnectionStorageError(`Could not save provider settings or clean up its API key: ${describeError(error)}`)
+        }
+      }
+      return
+    }
     setSelectedConnectionId(connection.id)
     setModelsByConnection(current => ({ ...current, [connection.id]: [] }))
     setConnectionStatuses(current => ({ ...current, [connection.id]: { state: 'idle', detail: 'Not checked' } }))
     setAddingConnection(false)
     setDraftConnectionName('')
+    setDraftApiKey('')
     setConnectionNotice(`${connection.name} added.`)
     void checkConnection(connection)
   }
 
-  const removeConnection = (connection: OllamaConnection) => {
+  const removeConnection = async (connection: OllamaConnection) => {
     if (!window.confirm(`Remove the local connection "${connection.name}"?`)) return
+    if (connection.apiKeyConfigured) {
+      try {
+        await deleteAIProviderKey(connection.id)
+      } catch (error) {
+        setConnectionNotice(`Could not remove the saved API key: ${describeError(error)}`)
+        return
+      }
+    }
     const next = connections.filter(item => item.id !== connection.id)
     if (!saveConnections(next)) return
     setModelsByConnection(current => {
@@ -341,6 +383,26 @@ export default function AIWorkbenchPage() {
       return updated
     })
     if (selectedConnectionId === connection.id) setSelectedConnectionId(next[0]?.id ?? '')
+  }
+
+  const downloadOllamaModel = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!selectedConnection || selectedConnection.provider !== 'ollama' || pullingModel) return
+    setPullError('')
+    setPullProgress('Starting model download…')
+    setPullingModel(true)
+    try {
+      await pullOllamaModel(selectedConnection, pullModelName, setPullProgress)
+      setConnectionNotice(`${pullModelName.trim()} is ready.`)
+      setPullModelName('')
+      await checkConnection(selectedConnection)
+    } catch (error) {
+      console.error('Could not download an Ollama model.', error)
+      setPullError(describeError(error))
+    } finally {
+      setPullingModel(false)
+      setPullProgress('')
+    }
   }
 
   const createChat = () => {
@@ -392,7 +454,7 @@ export default function AIWorkbenchPage() {
 
     try {
       if (projectMode) {
-        const response = await generateOllamaProjectDraft(selectedConnection, selectedModel, content, history)
+        const response = await generateAIProjectDraft(selectedConnection, selectedModel, content, history)
         const draft = parseProjectDraft(response)
         const assistantMessage: WorkbenchMessage = {
           id: crypto.randomUUID(),
@@ -409,7 +471,7 @@ export default function AIWorkbenchPage() {
           },
         }))
       } else {
-        const response = await sendOllamaMessage(selectedConnection, selectedModel, content, history)
+        const response = await sendAIMessage(selectedConnection, selectedModel, content, history)
         appendMessage(conversation, {
           id: crypto.randomUUID(),
           role: 'assistant',
@@ -417,7 +479,7 @@ export default function AIWorkbenchPage() {
         })
       }
     } catch (error) {
-      console.error(projectMode ? 'The local project generation failed.' : 'The local Ollama chat request failed.', error)
+      console.error(projectMode ? 'The AI project generation failed.' : 'The AI chat request failed.', error)
       setChatError(describeError(error))
     } finally {
       setSending(false)
@@ -490,13 +552,13 @@ export default function AIWorkbenchPage() {
   }
 
   return <div className="workbench-page">
-    <div className="page-heading workbench-heading"><div><p>LOCAL AI + PROJECT WORKSPACE</p><h1>UnfilteredAI</h1></div>
+    <div className="page-heading workbench-heading"><div><p>AI + PROJECT WORKSPACE</p><h1>UnfilteredAI</h1></div>
       <div className="workbench-heading-actions">
         <button className="secondary-button" disabled={!activeConversation} onClick={exportConversation}><Download/>Export chat</button>
         <button className="primary" onClick={createChat}><Plus/>New chat</button>
       </div>
     </div>
-    <p className="workbench-privacy-note">Chats are saved unencrypted in this TROJAN profile. Prompts go only to the loopback Ollama endpoint you select. Generated files are previewed and require your approval before saving; TROJAN never runs them.</p>
+    <p className="workbench-privacy-note">Chats and provider settings are saved unencrypted in this TROJAN profile. Prompts go to the Ollama service or API endpoint you select. API keys are stored in Windows Credential Manager. Generated files require your approval before saving; TROJAN never runs them.</p>
     {(conversationStorageError || connectionStorageError || projectError) && <p className="workbench-error" role="alert">{conversationStorageError ?? connectionStorageError ?? projectError}</p>}
     {connectionNotice && <p className="workbench-notice" role="status">{connectionNotice}</p>}
     <div className="workbench-layout">
@@ -513,20 +575,33 @@ export default function AIWorkbenchPage() {
           {conversations.length === 0 && <p className="workbench-sidebar-empty">Your private local chats will appear here.</p>}
           {conversations.length > 0 && filteredConversations.length === 0 && <p className="workbench-sidebar-empty">No chats match your search.</p>}
         </div>
-        <div className="workbench-sidebar-title connection-sidebar-title"><span>OLLAMA CONNECTION</span><button aria-label="Add Ollama connection" title="Add Ollama connection" onClick={() => { setAddingConnection(current => !current); setConnectionFormError('') }}><Plus/></button></div>
+        <div className="workbench-sidebar-title connection-sidebar-title"><span>AI PROVIDERS</span><button aria-label="Add AI provider" title="Add AI provider" onClick={() => { setAddingConnection(current => !current); setConnectionFormError('') }}><Plus/></button></div>
         {addingConnection && <form className="workbench-add-connection" onSubmit={addConnection}>
-          <label>Name<input required maxLength={50} value={draftConnectionName} onChange={event => setDraftConnectionName(event.target.value)} placeholder="My local model"/></label>
-          <label>Loopback URL<input required maxLength={256} value={draftEndpoint} onChange={event => setDraftEndpoint(event.target.value)}/></label>
+          <label>Provider<select value={draftProvider} onChange={event => {
+            const provider = event.target.value as OllamaConnection['provider']
+            setDraftProvider(provider)
+            setDraftEndpoint(provider === 'ollama' ? 'http://127.0.0.1:11434' : 'https://api.openai.com/v1')
+          }}><option value="ollama">Ollama (local models)</option><option value="openai-compatible">OpenAI-compatible API</option></select></label>
+          <label>Name<input required maxLength={50} value={draftConnectionName} onChange={event => setDraftConnectionName(event.target.value)} placeholder={draftProvider === 'ollama' ? 'My local model' : 'My API provider'}/></label>
+          <label>{draftProvider === 'ollama' ? 'Loopback URL' : 'API base URL'}<input required maxLength={256} value={draftEndpoint} onChange={event => setDraftEndpoint(event.target.value)}/></label>
+          {draftProvider === 'openai-compatible' && <label>API key (optional)<input type="password" autoComplete="new-password" maxLength={5120} value={draftApiKey} onChange={event => setDraftApiKey(event.target.value)} placeholder="Saved to Windows Credential Manager"/></label>}
           {connectionFormError && <p className="workbench-error" role="alert">{connectionFormError}</p>}
-          <button type="submit" className="primary"><Plus/>Add connection</button>
+          {draftProvider === 'openai-compatible' && !isNativeDesktop() && <p className="module-privacy">API keys can only be saved in the TROJAN Windows desktop app.</p>}
+          <button type="submit" className="primary"><Plus/>Add provider</button>
         </form>}
         <div className="workbench-provider-list">{connections.map(connection => {
           const status = connectionStatuses[connection.id] ?? { state: 'idle' as const, detail: 'Not checked' }
           return <div className={connection.id === selectedConnectionId ? 'workbench-provider active' : 'workbench-provider'} key={connection.id}>
-            <button onClick={() => setSelectedConnectionId(connection.id)}><Bot/><span><b>{connection.name}</b><small className={`provider-status ${status.state}`}>{status.detail}</small></span></button>
-            <button className="workbench-delete-chat" title={`Remove ${connection.name}`} aria-label={`Remove ${connection.name}`} onClick={() => removeConnection(connection)}><Trash2/></button>
+            <button onClick={() => setSelectedConnectionId(connection.id)}><Bot/><span><b>{connection.name}</b><small>{connection.provider === 'ollama' ? 'OLLAMA' : 'OPENAI-COMPATIBLE'}</small><small className={`provider-status ${status.state}`}>{status.detail}</small></span></button>
+            <button className="workbench-delete-chat" title={`Remove ${connection.name}`} aria-label={`Remove ${connection.name}`} onClick={() => void removeConnection(connection)}><Trash2/></button>
           </div>
         })}</div>
+        {selectedConnection?.provider === 'ollama' && <form className="workbench-add-connection workbench-model-download" onSubmit={event => void downloadOllamaModel(event)}>
+          <label>Download Ollama model<input maxLength={200} value={pullModelName} onChange={event => setPullModelName(event.target.value)} placeholder="e.g. llama3.2"/></label>
+          <button type="submit" className="secondary-button" disabled={pullingModel || !pullModelName.trim()}>{pullingModel ? 'Downloading…' : 'Download model'}</button>
+          {pullProgress && <p className="module-privacy" role="status">{pullProgress}</p>}
+          {pullError && <p className="workbench-error" role="alert">{pullError}</p>}
+        </form>}
         <div className="workbench-sidebar-footer">
           <button className="secondary-button" disabled={!selectedConnection || connectionStatuses[selectedConnection.id]?.state === 'checking'} onClick={() => selectedConnection && void checkConnection(selectedConnection)}><RefreshCw/>Refresh models</button>
           <span>{projects.length} saved project{projects.length === 1 ? '' : 's'}</span>
@@ -534,9 +609,9 @@ export default function AIWorkbenchPage() {
       </aside>
       <section className="panel workbench-chat-panel">
         <header className="workbench-chat-header">
-          <div><span>ACTIVE MODEL</span>
+          <div><span>ACTIVE PROVIDER</span>
             <select value={selectedConnectionId} onChange={event => setSelectedConnectionId(event.target.value)} disabled={connections.length === 0}>
-              {connections.length === 0 ? <option value="">Add an Ollama connection</option> : connections.map(connection => <option value={connection.id} key={connection.id}>{connection.name}</option>)}
+              {connections.length === 0 ? <option value="">Add an AI provider</option> : connections.map(connection => <option value={connection.id} key={connection.id}>{connection.name}</option>)}
             </select>
           </div>
           <div><span>MODEL</span>
@@ -571,11 +646,11 @@ export default function AIWorkbenchPage() {
             </article>
           })}
           {!activeConversation?.messages.length && <div className="workbench-empty">
-            <Bot/><h2>Start with your local model</h2>
+            <Bot/><h2>Start with an AI model</h2>
             <p>Ask a question, or switch to Build project to generate a project draft you can review and save.</p>
-            {!selectedConnection && <span>Add a loopback Ollama connection in the left panel to begin.</span>}
+            {!selectedConnection && <span>Add an Ollama connection or OpenAI-compatible API provider in the left panel to begin.</span>}
           </div>}
-          {sending && <p className="workbench-pending">{projectMode ? 'Preparing a local project draft…' : 'Local model is responding…'}</p>}
+          {sending && <p className="workbench-pending">{projectMode ? 'Preparing a project draft…' : 'AI provider is responding…'}</p>}
         </div>
         {chatError && <p className="workbench-error" role="alert">{chatError}</p>}
         <form className="workbench-composer" onSubmit={event => void sendMessage(event)}>
@@ -585,11 +660,11 @@ export default function AIWorkbenchPage() {
           </div>
           <div className="workbench-input-row">
             <textarea value={prompt} maxLength={6000} onChange={event => setPrompt(event.target.value)}
-              placeholder={projectMode ? 'Describe the project to generate…' : 'Chat with your local model…'}
+              placeholder={projectMode ? 'Describe the project to generate…' : 'Chat with your selected model…'}
               disabled={!selectedConnection || !selectedModel || sending}/>
             <button className="primary" type="submit" disabled={!selectedConnection || !selectedModel || !prompt.trim() || sending} aria-label={projectMode ? 'Generate project draft' : 'Send message'}><Send/></button>
           </div>
-          <span>{projectMode ? 'The model returns a file draft; inspect each file before saving.' : 'Only the recent messages in this chat are sent with your prompt.'}</span>
+          <span className="workbench-composer-hint">{projectMode ? 'The model returns a file draft; inspect each file before saving.' : 'Only the recent messages in this chat are sent with your prompt.'}</span>
         </form>
       </section>
     </div>
