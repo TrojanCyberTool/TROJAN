@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import {
   Activity, AppWindow, Bell, ChevronDown, ChevronRight, CircleGauge, Fingerprint, FolderGit2, LayoutDashboard, Menu, Network,
   Pin, Radio, Search, Settings, ShieldCheck, Terminal, X,
@@ -7,6 +7,7 @@ import {
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { isNativeDesktop, readLocalSystemHealth, type LocalMonitorState } from './core/monitoring'
 import { listSavedProjects, type SavedProject } from './core/desktopModules'
+import { applyTheme, loadTheme, themePresets, type TrojanTheme } from './core/theme'
 import AIWorkbenchPage from './AIWorkbenchPage'
 import ModulesPage from './ModulesPage'
 import ProjectsPage from './ProjectsPage'
@@ -96,6 +97,7 @@ function Stallion({ small = false }: { small?: boolean }) {
 
 function App() {
   const [page, setPage] = useState<Page>('Overview')
+  const [theme, setTheme] = useState<TrojanTheme>(() => loadTheme())
   const [menuOpen, setMenuOpen] = useState(false)
   const [noticeOpen, setNoticeOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -122,6 +124,16 @@ function App() {
     error: null,
   }))
   const searchRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    applyTheme(theme)
+  }, [theme])
+  useEffect(() => {
+    if (theme.appearance !== 'system') return
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const handler = () => applyTheme(theme)
+    media.addEventListener('change', handler)
+    return () => media.removeEventListener('change', handler)
+  }, [theme])
   useEffect(() => {
     const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 450 : 2500
     const timer = window.setTimeout(() => setShowSplash(false), delay)
@@ -247,7 +259,7 @@ function App() {
       </div>
     </header><section className="content">
       {page === 'Overview' ? <Overview monitor={monitor} onNavigate={navigate} /> :
-        <StandardPage page={page} monitor={monitor} />}
+        <StandardPage page={page} monitor={monitor} theme={theme} onThemeChange={setTheme} />}
     </section></main>
     {searchOpen && <SearchDialog onClose={() => setSearchOpen(false)} onNavigate={(target) => { navigate(target); setSearchOpen(false) }} inputRef={searchRef} />}
     {showSplash && <LoadingScreen />}
@@ -371,13 +383,13 @@ function Metric({label,value,trend,bad,good,icon}:{label:string;value:string;tre
 function PanelTitle({title,eyebrow,children}:{title:string;eyebrow:string;children?:ReactNode}) {
   return <header className="panel-title"><div><span>{eyebrow}</span><h2>{title}</h2></div>{children}</header>
 }
-function StandardPage({ page, monitor }: { page: Page; monitor: LocalMonitorState }) {
+function StandardPage({ page, monitor, theme, onThemeChange }: { page: Page; monitor: LocalMonitorState; theme: TrojanTheme; onThemeChange: (theme: TrojanTheme) => void }) {
   if (page === 'Modules' || page === 'My Modules' || page === 'System Monitor' || page === 'Process Explorer' || page === 'Network Tools') return <ModulesPage monitor={monitor}/>
   if (page === 'Terminal') return <TerminalPage/>
   if (page === 'UnfilteredAI') return <AIWorkbenchPage/>
   if (page === 'Projects') return <ProjectsPage/>
   if (page === 'Taskbar') return <TaskbarPage monitor={monitor}/>
-  if (page === 'Settings') return <SettingsPage/>
+  if (page === 'Settings') return <SettingsPage theme={theme} onThemeChange={onThemeChange}/>
   return <UnavailableWorkspacePage page={page}/>
 }
 
@@ -392,9 +404,36 @@ function UnavailableWorkspacePage({ page }: { page: Page }) {
   </>
 }
 
-function SettingsPage() {
+function SettingsPage({ theme, onThemeChange }: { theme: TrojanTheme; onThemeChange: (theme: TrojanTheme) => void }) {
   return <>
     <div className="page-heading"><div><p>LOCAL APPLICATION</p><h1>Settings</h1></div></div>
+    <article className="panel theme-settings">
+      <div className="theme-settings-header"><div><span>APPEARANCE</span><h2>Theme</h2></div><div className="theme-preview" style={{ '--preview-accent': theme.accent } as CSSProperties}><i/><i/><i/></div></div>
+      <div className="theme-settings-grid">
+        <section>
+          <span className="theme-setting-label">Accent colour</span>
+          <div className="accent-presets">{themePresets.map(preset =>
+            <button key={preset.value} className={theme.accent.toLowerCase() === preset.value ? 'selected' : ''} style={{ background: preset.value }} aria-label={preset.name} title={preset.name} onClick={() => onThemeChange({ ...theme, accent: preset.value })}/>)}
+            <label className="custom-accent" title="Custom accent colour"><input type="color" value={theme.accent} onChange={event => onThemeChange({ ...theme, accent: event.target.value })}/><span>Custom</span></label>
+          </div>
+        </section>
+        <section>
+          <span className="theme-setting-label">Appearance</span>
+          <div className="segmented-theme-control">{(['dark','light','system'] as const).map(value =>
+            <button key={value} className={theme.appearance === value ? 'selected' : ''} onClick={() => onThemeChange({ ...theme, appearance: value })}>{value}</button>)}</div>
+        </section>
+        <section>
+          <span className="theme-setting-label">Surface contrast</span>
+          <div className="segmented-theme-control">{(['standard','higher'] as const).map(value =>
+            <button key={value} className={theme.surfaceContrast === value ? 'selected' : ''} onClick={() => onThemeChange({ ...theme, surfaceContrast: value })}>{value}</button>)}</div>
+        </section>
+        <section>
+          <span className="theme-setting-label">Interface density</span>
+          <div className="segmented-theme-control">{(['comfortable','compact'] as const).map(value =>
+            <button key={value} className={theme.interfaceDensity === value ? 'selected' : ''} onClick={() => onThemeChange({ ...theme, interfaceDensity: value })}>{value}</button>)}</div>
+        </section>
+      </div>
+    </article>
     <article className="panel settings-content app-about">
       <h2>Privacy &amp; local storage</h2>
       <p>TROJAN reads host performance, process, and network-interface metadata only when you open the matching desktop tools. Selected files are inspected locally. TROJAN does not upload data on its own; PowerShell and Python code you choose to run can access resources permitted to your Windows account.</p>
