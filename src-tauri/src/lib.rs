@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
-use sysinfo::{Networks, Pid, System};
+use sysinfo::{Networks, System};
 use tauri::{AppHandle, Manager, State};
 
 mod taskbar;
@@ -170,7 +170,7 @@ fn get_network_interfaces() -> Vec<NetworkInterface> {
     let mut interfaces = networks
         .iter()
         .map(|(name, network)| NetworkInterface {
-            name: name.to_string_lossy().into_owned(),
+            name: name.clone(),
             received_bytes: network.received(),
             transmitted_bytes: network.transmitted(),
             total_received_bytes: network.total_received(),
@@ -441,7 +441,7 @@ fn run_python_module_sync(source: &str) -> Result<CommandResult, String> {
         return Err("Python modules must contain source code no larger than 128 KiB.".to_string());
     }
     #[cfg(target_os = "windows")]
-    let mut process = {
+    let process = {
         let mut process = Command::new("py.exe");
         process.args(["-3", "-"]);
         hide_console_window(&mut process);
@@ -613,8 +613,8 @@ fn validate_project_file_path(path: &str) -> Result<PathBuf, String> {
                 && (base_name.starts_with("COM") || base_name.starts_with("LPT"))
                 && matches!(base_name.as_bytes()[3], b'1'..=b'9'));
         segment.is_empty()
-            || segment == "."
-            || segment == ".."
+            || *segment == "."
+            || *segment == ".."
             || segment.ends_with('.')
             || segment.ends_with(' ')
             || segment

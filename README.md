@@ -41,14 +41,6 @@ Ollama and its models are optional and must be installed separately. TROJAN acce
 - **Projects** lists approved project files saved in TROJAN's application-data directory.
 - **Taskbar** lists visible, titled windows belonging to your user account. After confirmation, TROJAN requests a normal close. It does not force-terminate processes or close background services.
 
-## Images
-
-The logo and artwork below are included in the repository:
-
-<div align="center">
-  <img src="public/assets/trojan-silhouette.png" alt="TROJAN horse silhouette" width="220">
-</div>
-
 ## Get TROJAN
 
 Visit [GitHub Releases](https://github.com/TrojanCyberTool/TROJAN/releases) for published builds. Download an installer only if a release for your platform is available, and review the release notes before installing.
@@ -90,4 +82,4 @@ npm run lint
 
 ## Artwork
 
-The TROJAN logo, mane, and silhouette artwork are in [`public/assets`](public/assets).
+The TROJAN logo artwork is in [`public/assets`](public/assets).
