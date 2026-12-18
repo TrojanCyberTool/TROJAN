@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { isNativeDesktop, readLocalSystemHealth, type LocalMonitorState } from './core/monitoring'
+import { listSavedProjects, type SavedProject } from './core/desktopModules'
 import AIWorkbenchPage from './AIWorkbenchPage'
 import ModulesPage from './ModulesPage'
 import ProjectsPage from './ProjectsPage'
@@ -183,6 +184,15 @@ function App() {
       setMenuOpen(false)
       return
     }
+    if (next !== 'Overview') {
+      try {
+        const recent = JSON.parse(localStorage.getItem('trojan.recent-tools') ?? '[]') as Page[]
+        const nextRecent = [next, ...recent.filter(item => item !== next)].slice(0, 8)
+        localStorage.setItem('trojan.recent-tools', JSON.stringify(nextRecent))
+      } catch {
+        localStorage.setItem('trojan.recent-tools', JSON.stringify([next]))
+      }
+    }
     setPage(next)
     setMenuOpen(false)
   }
@@ -269,6 +279,26 @@ function ManeParticles({ className = '' }: { className?: string }) {
 }
 
 function Overview({ monitor, onNavigate }: { monitor: LocalMonitorState; onNavigate: (page: Page) => void }) {
+  const [projects, setProjects] = useState<SavedProject[]>([])
+  const [now] = useState(() => new Date())
+  const [recentTools] = useState<Page[]>(() => {
+    try {
+      return (JSON.parse(localStorage.getItem('trojan.recent-tools') ?? '[]') as Page[]).slice(0, 5)
+    } catch {
+      return []
+    }
+  })
+  useEffect(() => {
+    if (!isNativeDesktop()) {
+      return
+    }
+    void listSavedProjects()
+      .then(setProjects)
+      .catch(error => {
+        console.error('Could not load saved TROJAN projects.', error)
+        setProjects([])
+      })
+  }, [])
   const live = monitor.status === 'active' ? monitor.health : null
   const chartData = monitor.history.map(sample => ({
     time: new Date(sample.sampledAtUnixMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
@@ -286,7 +316,32 @@ function Overview({ monitor, onNavigate }: { monitor: LocalMonitorState; onNavig
         <img className="hero-horse-base horse-fallback" src="/assets/trojan-silhouette.png" alt=""/>
         <img className="hero-horse-mane horse-fallback" src="/assets/trojan-mane.png" alt=""/>
       </div>
-      <div className="welcome-copy"><p>{live ? 'LIVE SYSTEM PERFORMANCE' : monitor.status === 'unavailable' ? 'LOCAL MONITOR UNAVAILABLE' : monitor.status === 'browser' ? 'DESKTOP MONITOR REQUIRED' : 'CONNECTING TO LOCAL MONITOR'}</p><h1>System Performance</h1><span>{live ? `Monitoring ${live.hostName} • refreshed every 2 seconds.` : unavailable}</span></div>
+      <div className="welcome-copy"><p>{live ? 'LIVE SYSTEM PERFORMANCE' : monitor.status === 'unavailable' ? 'LOCAL MONITOR UNAVAILABLE' : monitor.status === 'browser' ? 'DESKTOP MONITOR REQUIRED' : 'CONNECTING TO LOCAL MONITOR'}</p><h1>Good {now.getHours() < 12 ? 'morning' : now.getHours() < 18 ? 'afternoon' : 'evening'}, Operator</h1><span>{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })} • {live ? `Monitoring ${live.hostName}` : 'Local workspace ready'}</span></div>
+    </div>
+    <div className="dashboard-top-grid">
+      <article className="panel quick-access-panel">
+        <PanelTitle title="Quick access" eyebrow="PINNED WORKSPACES"/>
+        <div className="quick-access-grid">
+          {([
+            ['Terminal', Terminal],
+            ['UnfilteredAI', Fingerprint],
+            ['My Modules', FolderGit2],
+            ['Projects', FolderGit2],
+            ['Taskbar', AppWindow],
+            ['Settings', Settings],
+          ] as [Page, LucideIcon][]).map(([label, Icon]) =>
+            <button key={label} className="quick-access-item" onClick={() => onNavigate(label)}><Icon/><span>{label}</span></button>)}
+        </div>
+      </article>
+      <article className="panel workspace-overview-panel">
+        <PanelTitle title="Workspace overview" eyebrow="LOCAL ACTIVITY"/>
+        <div className="workspace-overview">
+          <div><span>Recently opened</span>{recentTools.length > 0 ? recentTools.slice(0, 3).map(label =>
+            <button key={label} onClick={() => onNavigate(label)}>{label}<ChevronRight/></button>) : <small>No recent tools</small>}</div>
+          <div><span>Saved projects</span>{projects.length > 0 ? projects.slice(0, 3).map(project =>
+            <button key={project.id} onClick={() => onNavigate('Projects')}>{project.name}<small>{project.fileCount} files</small></button>) : <small>{isNativeDesktop() ? 'No saved projects' : 'Desktop app required'}</small>}</div>
+        </div>
+      </article>
     </div>
     <div className="metric-grid">
       <Metric label="CPU Usage" value={currentValue(live ? `${live.cpuUsagePercent.toFixed(1)}%` : '')} trend={live ? 'Live sample' : 'No live sample'} good={!!live} icon={<Activity/>}/>
