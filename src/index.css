@@ -1,0 +1,2 @@
+:root{font-family:Inter,Segoe UI,Arial,sans-serif;color:#f3f3f4;background:#08090b;font-synthesis:none;text-rendering:optimizeLegibility}
+*{box-sizing:border-box}body{margin:0;min-width:320px;min-height:100vh}button,input,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible{outline:2px solid #f02738;outline-offset:2px}#root{min-height:100vh}svg{flex-shrink:0}

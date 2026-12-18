@@ -1,0 +1,252 @@
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import {
+  Activity, AppWindow, Bell, ChevronRight, CircleGauge, Fingerprint, FolderGit2, LayoutDashboard, Menu, Radio,
+  Network, Search, Settings, ShieldCheck, Terminal, X,
+  type LucideIcon,
+} from 'lucide-react'
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { isNativeDesktop, readLocalSystemHealth, type LocalMonitorState } from './core/monitoring'
+import AIWorkbenchPage from './AIWorkbenchPage'
+import ModulesPage from './ModulesPage'
+import ProjectsPage from './ProjectsPage'
+import TaskbarPage from './TaskbarPage'
+import TerminalPage from './TerminalPage'
+import './App.css'
+
+type Page = 'Overview' | 'Modules' | 'Terminal' | 'AI Workbench' | 'Projects' | 'Taskbar' | 'Settings'
+
+const navigationSections: { title: string; items: { label: Page; icon: LucideIcon }[] }[] = [
+  { title: 'COMMAND', items: [
+    { label: 'Overview', icon: LayoutDashboard },
+    { label: 'Modules', icon: FolderGit2 },
+    { label: 'Terminal', icon: Terminal },
+    { label: 'Taskbar', icon: AppWindow },
+  ] },
+  { title: 'WORKSPACES', items: [
+    { label: 'AI Workbench', icon: FolderGit2 },
+    { label: 'Projects', icon: Network },
+  ] },
+  { title: 'APP', items: [
+    { label: 'Settings', icon: Settings },
+  ] },
+]
+const pages = navigationSections.flatMap(section => section.items)
+
+const ThreeHorse = lazy(() => import('./ThreeHorse'))
+
+function formatUptime(seconds: number): string {
+  const days = Math.floor(seconds / 86400)
+  const hours = Math.floor((seconds % 86400) / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  if (days > 0) return `${days}d ${hours}h`
+  if (hours > 0) return `${hours}h ${minutes}m`
+  return `${minutes}m`
+}
+
+function formatMemory(bytes: number): string {
+  return `${(bytes / (1024 ** 3)).toFixed(1)} GB`
+}
+
+function Stallion({ small = false }: { small?: boolean }) {
+  return <img className={small ? 'stallion small' : 'stallion'} src="/assets/trojan-logo.png" alt="TROJAN stallion"/>
+}
+
+function App() {
+  const [page, setPage] = useState<Page>('Overview')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [noticeOpen, setNoticeOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [showSplash, setShowSplash] = useState(true)
+  const [monitor, setMonitor] = useState<LocalMonitorState>(() => ({
+    status: isNativeDesktop() ? 'checking' : 'browser',
+    health: null,
+    history: [],
+    error: null,
+  }))
+  const searchRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 450 : 2500
+    const timer = window.setTimeout(() => setShowSplash(false), delay)
+    return () => window.clearTimeout(timer)
+  }, [])
+  useEffect(() => {
+    if (!isNativeDesktop()) {
+      return
+    }
+
+    let stopped = false
+    let timer = 0
+    const poll = async () => {
+      try {
+        const health = await readLocalSystemHealth()
+        if (stopped) return
+        setMonitor(current => ({
+          status: 'active',
+          health,
+          history: [...current.history, health].slice(-60),
+          error: null,
+        }))
+      } catch (error) {
+        console.error('The native local monitor could not read system health.', error)
+        if (stopped) return
+        const detail = error instanceof Error ? error.message : String(error)
+        setMonitor(current => ({
+          ...current,
+          status: 'unavailable',
+          health: null,
+          error: `Native system monitoring is unavailable: ${detail}`,
+        }))
+      }
+      if (!stopped) timer = window.setTimeout(poll, 2000)
+    }
+    void poll()
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
+  }, [])
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault(); setSearchOpen(true); setTimeout(() => searchRef.current?.focus(), 0)
+      }
+    }
+    window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler)
+  }, [])
+  const navigate = (next: Page) => { setPage(next); setMenuOpen(false) }
+  return <div className="app-shell">
+    <aside className={menuOpen ? 'sidebar open' : 'sidebar'}>
+      <div className="brand"><Stallion /><div><b>TROJAN</b><span>SECURITY INTELLIGENCE</span></div><button className="close-menu" aria-label="Close menu" onClick={() => setMenuOpen(false)}><X /></button></div>
+      <nav aria-label="Main navigation">{navigationSections.map(({ title, items }) =>
+        <div className="nav-section" key={title}>
+          <span className="nav-section-title">{title}</span>
+          {items.map(({ label, icon: Icon }) =>
+            <button key={label} aria-current={page === label ? 'page' : undefined} className={page === label ? 'nav-item active' : 'nav-item'} onClick={() => navigate(label)}><Icon /><span>{label}</span></button>)}
+        </div>)}</nav>
+      <div className="sidebar-embers" aria-hidden="true">{Array.from({ length: 18 }, (_, index) =>
+        <i key={index} style={{
+          left: `${4 + (index * 37) % 92}%`,
+          animationDelay: `${-((index * 0.61) % 5.2)}s`,
+          animationDuration: `${3.4 + (index % 5) * 0.48}s`,
+        }}/>)}</div>
+      <div className={`local-status ${monitor.status}`}><div><i /><span>{monitor.status === 'active' ? 'ACTIVE LOCAL' : monitor.status === 'checking' ? 'CONNECTING' : 'LOCAL MODE'}</span></div><small>{monitor.status === 'active' ? 'Read-only system telemetry' : monitor.status === 'unavailable' ? 'System monitor unavailable' : monitor.status === 'checking' ? 'Checking native monitor' : 'Browser demo • no host access'}</small></div>
+    </aside>
+    {menuOpen && <button className="scrim" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
+    <main><header className="topbar">
+      <button className="menu-button" aria-label="Open menu" onClick={() => setMenuOpen(true)}><Menu /></button>
+      <button className="global-search" onClick={() => setSearchOpen(true)}><Search /><span>Search anything...</span><kbd>Ctrl + K</kbd></button>
+      <div className={`top-status ${monitor.status}`}><ShieldCheck /><div><b>Local system monitor</b><span><i />{monitor.status === 'active' ? ' Live • read-only' : monitor.status === 'unavailable' ? ' Monitor unavailable' : monitor.status === 'checking' ? ' Connecting to monitor' : ' Desktop app required'}</span></div></div>
+      <div className="notification-wrap"><button className="icon-button" aria-label="Notifications" onClick={() => setNoticeOpen(!noticeOpen)}><Bell /></button>
+        {noticeOpen && <div className="notification-menu"><b>Local app</b><p>System readings, module results, chats, and projects stay in this user profile unless you choose to share them.</p></div>}
+      </div>
+    </header><section className="content">
+      {page === 'Overview' ? <Overview monitor={monitor} onNavigate={navigate} /> :
+        <StandardPage page={page} monitor={monitor} />}
+    </section></main>
+    {searchOpen && <SearchDialog onClose={() => setSearchOpen(false)} onNavigate={(target) => { navigate(target); setSearchOpen(false) }} inputRef={searchRef} />}
+    {showSplash && <LoadingScreen />}
+  </div>
+}
+
+function LoadingScreen() {
+  return <div className="loading-screen" role="status" aria-label="Loading TROJAN">
+    <div className="loading-mark">
+      <img className="loading-horse" src="/assets/trojan-silhouette.png" alt=""/>
+      <img className="loading-mane" src="/assets/trojan-mane.png" alt=""/>
+      <ManeParticles className="loading-particles"/>
+    </div>
+    <div className="loading-wordmark"><b>TROJAN</b><span>SECURE TODAY. SAFER TOMORROW.</span></div>
+    <div className="loading-track"><i/></div>
+  </div>
+}
+
+function ManeParticles({ className = '' }: { className?: string }) {
+  return <span className={`mane-particles ${className}`} aria-hidden="true">
+    {Array.from({ length: 28 }, (_, index) =>
+      <i key={index} style={{
+        left: `${34 + (index * 41) % 50}%`,
+        top: `${10 + (index * 29) % 82}%`,
+        animationDelay: `${-((index * 0.47) % 4.8)}s`,
+        animationDuration: `${2.6 + (index % 5) * 0.42}s`,
+      }}/>)}
+  </span>
+}
+
+function Overview({ monitor, onNavigate }: { monitor: LocalMonitorState; onNavigate: (page: Page) => void }) {
+  const live = monitor.status === 'active' ? monitor.health : null
+  const chartData = monitor.history.map(sample => ({
+    time: new Date(sample.sampledAtUnixMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    cpu: sample.cpuUsagePercent,
+    memory: sample.memoryUsedBytes / sample.memoryTotalBytes * 100,
+  }))
+  const unavailable = monitor.status === 'browser'
+    ? 'Launch the TROJAN desktop app to read this computer’s performance.'
+    : monitor.error ?? 'Waiting for the first native system-health sample.'
+  const currentValue = (value: string) => live ? value : monitor.status === 'checking' ? 'Waiting' : 'Unavailable'
+  return <>
+    <div className="welcome">
+      <div className="hero-stallion" aria-hidden="true">
+        <Suspense fallback={null}><ThreeHorse/></Suspense>
+        <img className="hero-horse-base horse-fallback" src="/assets/trojan-silhouette.png" alt=""/>
+        <img className="hero-horse-mane horse-fallback" src="/assets/trojan-mane.png" alt=""/>
+      </div>
+      <div className="welcome-copy"><p>{live ? 'LIVE SYSTEM PERFORMANCE' : monitor.status === 'unavailable' ? 'LOCAL MONITOR UNAVAILABLE' : monitor.status === 'browser' ? 'DESKTOP MONITOR REQUIRED' : 'CONNECTING TO LOCAL MONITOR'}</p><h1>System Performance</h1><span>{live ? `Monitoring ${live.hostName} • refreshed every 2 seconds.` : unavailable}</span></div>
+    </div>
+    <div className="metric-grid">
+      <Metric label="CPU Usage" value={currentValue(live ? `${live.cpuUsagePercent.toFixed(1)}%` : '')} trend={live ? 'Live sample' : 'No live sample'} good={!!live} icon={<Activity/>}/>
+      <Metric label="Memory Used" value={currentValue(live ? formatMemory(live.memoryUsedBytes) : '')} trend={live ? `${Math.round(live.memoryUsedBytes / live.memoryTotalBytes * 100)}% of total` : 'No live sample'} icon={<CircleGauge/>}/>
+      <Metric label="System Processes" value={currentValue(live ? live.processCount.toLocaleString() : '')} trend={live ? 'Local count' : 'No live sample'} icon={<Fingerprint/>}/>
+      <Metric label="System Uptime" value={currentValue(live ? formatUptime(live.uptimeSeconds) : '')} trend={live ? 'Since boot' : 'No live sample'} good={!!live} icon={<Radio/>}/>
+    </div>
+    <div className="overview-grid">
+      <article className="panel chart-panel"><PanelTitle title="CPU & Memory" eyebrow={live ? 'Live readings • 2 second refresh' : 'Live history unavailable'}><span className={live ? 'live-range' : 'monitor-state-label'}>{live ? 'LIVE' : 'WAITING'}</span></PanelTitle>
+        <div className="chart-wrap">{live && chartData.length > 0 ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData} margin={{top:12,right:8,left:-20,bottom:0}}><defs><linearGradient id="cpuFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#f02738" stopOpacity={.3}/><stop offset="100%" stopColor="#f02738" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#252830" strokeDasharray="3 6" vertical={false}/><XAxis dataKey="time" interval={Math.max(1, Math.floor(chartData.length / 6))} stroke="#686e78" tickLine={false} axisLine={false} fontSize={9}/><YAxis domain={[0,100]} stroke="#686e78" tickLine={false} axisLine={false} fontSize={9} unit="%"/><Tooltip contentStyle={{background:'#17191e',border:'1px solid #252830',borderRadius:4,fontSize:10}} formatter={(value: number) => [`${value.toFixed(1)}%`]}/><Area type="monotone" dataKey="cpu" stroke="#f02738" strokeWidth={2} fill="url(#cpuFill)" name="CPU usage" isAnimationActive animationDuration={1200} animationEasing="linear" dot={false}/><Area type="monotone" dataKey="memory" stroke="#20c987" strokeWidth={2} fill="none" name="Memory usage" isAnimationActive animationDuration={1200} animationEasing="linear" dot={false}/></AreaChart></ResponsiveContainer> : <div className="monitor-chart-empty">{unavailable}</div>}</div>
+        <div className="chart-legend">{live ? <><span><i className="red"/>CPU usage</span><span><i className="green"/>Memory usage</span><em>Last 2 minutes</em></> : <span>No live samples</span>}</div>
+      </article>
+      <article className="panel system-info-panel"><PanelTitle title="This computer" eyebrow={live ? 'Read-only host details' : 'Monitor status'}/><div className="system-facts">
+        <div><span>Host</span><b>{live?.hostName ?? 'Unavailable'}</b></div>
+        <div><span>Operating system</span><b>{live?.osName ?? (monitor.status === 'browser' ? 'Desktop app required' : 'Waiting for sample')}</b></div>
+        <div><span>Last sample</span><b>{live ? new Date(live.sampledAtUnixMs).toLocaleTimeString() : monitor.status === 'unavailable' ? 'Unavailable' : '—'}</b></div>
+      </div><button className="secondary-button system-info-action" onClick={() => onNavigate('Taskbar')}><AppWindow/> Open Taskbar</button>
+        <p className="monitor-scope-note">Performance telemetry only. TROJAN does not infer threats or inspect network traffic.</p>
+      </article>
+    </div>
+  </>
+}
+
+function Metric({label,value,trend,bad,good,icon}:{label:string;value:string;trend:string;bad?:boolean;good?:boolean;icon:ReactNode}) {
+  return <article className="metric-card"><div className="metric-icon">{icon}</div><div><span>{label}</span><b>{value}</b></div><em className={bad?'bad':good?'good':''}>{bad?'↑':'◆'} {trend}</em></article>
+}
+function PanelTitle({title,eyebrow,children}:{title:string;eyebrow:string;children?:ReactNode}) {
+  return <header className="panel-title"><div><span>{eyebrow}</span><h2>{title}</h2></div>{children}</header>
+}
+function StandardPage({ page, monitor }: { page: Page; monitor: LocalMonitorState }) {
+  if (page === 'Modules') return <ModulesPage monitor={monitor}/>
+  if (page === 'Terminal') return <TerminalPage/>
+  if (page === 'AI Workbench') return <AIWorkbenchPage/>
+  if (page === 'Projects') return <ProjectsPage/>
+  if (page === 'Taskbar') return <TaskbarPage monitor={monitor}/>
+  return <SettingsPage/>
+}
+
+function SettingsPage() {
+  return <>
+    <div className="page-heading"><div><p>LOCAL APPLICATION</p><h1>Settings</h1></div></div>
+    <article className="panel settings-content app-about">
+      <h2>Privacy &amp; local storage</h2>
+      <p>TROJAN reads host performance, process, and network-interface metadata only when you open the matching desktop tools. Selected files are inspected locally. TROJAN does not upload data on its own; PowerShell and Python code you choose to run can access resources permitted to your Windows account.</p>
+      <p>AI chats are saved unencrypted in this Windows user profile. Prompts are sent only to the loopback Ollama endpoint selected in AI Workbench. Generated project files are saved in TROJAN’s application-data directory only after you approve them.</p>
+      <p>Terminal commands and Python scripts can read or change files and start processes with your Windows account permissions. Each run requires confirmation and is time/output limited. JavaScript modules run in a separate Web Worker.</p>
+      <p>Legacy investigation records were left in local storage when the Investigations page was removed. They are not displayed or deleted by this version.</p>
+      <p>Imported and authored JavaScript/Python modules are saved unencrypted in the local application-data folder. TROJAN does not run them automatically; review their source and permissions before manually running them.</p>
+    </article>
+  </>
+}
+
+function SearchDialog({onClose,onNavigate,inputRef}:{onClose:()=>void;onNavigate:(page:Page)=>void;inputRef:RefObject<HTMLInputElement>}) {
+  const [query,setQuery]=useState('')
+  const results=pages.filter(item=>item.label.toLowerCase().includes(query.toLowerCase()))
+  return <div className="dialog-backdrop" role="presentation" onMouseDown={onClose}><div className="search-dialog" role="dialog" aria-label="Global search" onMouseDown={event=>event.stopPropagation()}><label><Search/><input ref={inputRef} value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search destinations..."/></label><div>{results.map(({label,icon:Icon})=> <button key={label} onClick={()=>onNavigate(label)}><Icon/><span>{label}</span><ChevronRight/></button>)}</div></div></div>
+}
+
+export default App

@@ -1,0 +1,552 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import {
+  Bot, Check, ChevronDown, FileCode2, FolderGit2, Plus, RefreshCw, Send, Trash2,
+} from 'lucide-react'
+import {
+  fetchOllamaModels,
+  generateOllamaProjectDraft,
+  loadOllamaConnections,
+  normalizeOllamaEndpoint,
+  saveOllamaConnections,
+  sendOllamaMessage,
+  type OllamaChatMessage,
+  type OllamaConnection,
+  type OllamaModel,
+} from './core/ollama'
+import {
+  listSavedProjects,
+  saveGeneratedProject,
+  type GeneratedProjectFile,
+  type SavedProject,
+} from './core/desktopModules'
+import { isNativeDesktop } from './core/monitoring'
+
+const conversationsStorageKey = 'trojan.workbench.conversations.v1'
+const maxStoredConversations = 8
+const maxStoredMessages = 20
+const maxStoredMessageCharacters = 8000
+
+type WorkbenchMessage = {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+}
+
+type Conversation = {
+  id: string
+  title: string
+  updatedAt: number
+  messages: WorkbenchMessage[]
+}
+
+type ProjectDraft = {
+  summary: string
+  files: GeneratedProjectFile[]
+}
+
+type DraftState = ProjectDraft & {
+  name: string
+  savedProject: SavedProject | null
+}
+
+type ConnectionStatus = {
+  state: 'idle' | 'checking' | 'connected' | 'error'
+  detail: string
+}
+
+type ConversationLoad = {
+  conversations: Conversation[]
+  error: string | null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function isWorkbenchMessage(value: unknown): value is WorkbenchMessage {
+  return isRecord(value)
+    && typeof value.id === 'string'
+    && (value.role === 'user' || value.role === 'assistant')
+    && typeof value.content === 'string'
+}
+
+function isConversation(value: unknown): value is Conversation {
+  return isRecord(value)
+    && typeof value.id === 'string'
+    && typeof value.title === 'string'
+    && typeof value.updatedAt === 'number'
+    && Number.isFinite(value.updatedAt)
+    && Array.isArray(value.messages)
+    && value.messages.every(isWorkbenchMessage)
+}
+
+function loadConversations(): ConversationLoad {
+  try {
+    const stored = window.localStorage.getItem(conversationsStorageKey)
+    if (stored === null) return { conversations: [], error: null }
+    const parsed: unknown = JSON.parse(stored)
+    if (!Array.isArray(parsed) || !parsed.every(isConversation)) {
+      throw new Error('Saved workbench conversations have an invalid format.')
+    }
+    return { conversations: parsed, error: null }
+  } catch (error) {
+    console.error('Could not load local workbench conversations.', error)
+    return {
+      conversations: [],
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+function createConversation(): Conversation {
+  return {
+    id: crypto.randomUUID(),
+    title: 'New chat',
+    updatedAt: Date.now(),
+    messages: [],
+  }
+}
+
+function normalizeProjectPath(path: string): string {
+  const normalized = path.replace(/\\/g, '/')
+  if (!normalized || normalized.length > 240 || normalized.startsWith('/') || /^[a-z]:/i.test(normalized)) {
+    throw new Error('The model returned an invalid project file path.')
+  }
+  const segments = normalized.split('/')
+  const reservedNames = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
+  if (segments.some(segment =>
+    !segment
+      || segment === '.'
+      || segment === '..'
+      || /[<>:"|?*]/.test(segment)
+      || Array.from(segment).some(character => character.charCodeAt(0) < 32)
+      || /[. ]$/.test(segment)
+      || reservedNames.test(segment),
+  ) || segments.some(segment => segment.toLowerCase() === '.trojan-project.json')) {
+    throw new Error('The model returned a project path that is not safe to save.')
+  }
+  return segments.join('/')
+}
+
+function parseProjectDraft(response: string): ProjectDraft {
+  const fenced = response.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(fenced ? fenced[1] : response)
+  } catch {
+    throw new Error('The model did not return valid project JSON. Try again with a smaller project request.')
+  }
+  if (!isRecord(parsed) || typeof parsed.summary !== 'string' || !Array.isArray(parsed.files)) {
+    throw new Error('The model response is missing a project summary or file list.')
+  }
+  if (parsed.files.length === 0 || parsed.files.length > 50) {
+    throw new Error('Project drafts must contain between 1 and 50 files.')
+  }
+
+  const paths = new Set<string>()
+  let totalBytes = 0
+  const files = parsed.files.map((file): GeneratedProjectFile => {
+    if (!isRecord(file) || typeof file.path !== 'string' || typeof file.content !== 'string') {
+      throw new Error('A generated project file has an invalid format.')
+    }
+    const path = normalizeProjectPath(file.path)
+    if (paths.has(path.toLowerCase())) throw new Error('The model returned duplicate project file paths.')
+    paths.add(path.toLowerCase())
+    const size = new Blob([file.content]).size
+    if (size > 256 * 1024) throw new Error(`Generated file "${path}" exceeds the 256 KiB limit.`)
+    totalBytes += size
+    if (totalBytes > 2 * 1024 * 1024) throw new Error('Project drafts cannot exceed 2 MiB of file content.')
+    return { path, content: file.content }
+  })
+
+  return { summary: parsed.summary.trim().slice(0, 1000), files }
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function getConversationTitle(prompt: string): string {
+  const firstLine = prompt.trim().split(/\r?\n/)[0] ?? ''
+  return firstLine.slice(0, 48) || 'New chat'
+}
+
+function getHistory(messages: WorkbenchMessage[]): OllamaChatMessage[] {
+  return messages.slice(-12).map(message => ({
+    role: message.role,
+    content: message.content.slice(-4000),
+  }))
+}
+
+export default function AIWorkbenchPage() {
+  const [conversationLoad] = useState(loadConversations)
+  const [conversations, setConversations] = useState(conversationLoad.conversations)
+  const [selectedConversationId, setSelectedConversationId] = useState(conversationLoad.conversations[0]?.id ?? '')
+  const [conversationStorageError, setConversationStorageError] = useState(conversationLoad.error)
+  const [connectionsLoad] = useState(loadOllamaConnections)
+  const [connections, setConnections] = useState(connectionsLoad.connections)
+  const [selectedConnectionId, setSelectedConnectionId] = useState(connectionsLoad.connections[0]?.id ?? '')
+  const [connectionStorageError, setConnectionStorageError] = useState(connectionsLoad.error)
+  const [connectionStatuses, setConnectionStatuses] = useState<Record<string, ConnectionStatus>>({})
+  const [modelsByConnection, setModelsByConnection] = useState<Record<string, OllamaModel[]>>({})
+  const [selectedModelByConnection, setSelectedModelByConnection] = useState<Record<string, string>>({})
+  const [draftsByMessage, setDraftsByMessage] = useState<Record<string, DraftState>>({})
+  const [projects, setProjects] = useState<SavedProject[]>([])
+  const [projectError, setProjectError] = useState('')
+  const [addingConnection, setAddingConnection] = useState(false)
+  const [draftConnectionName, setDraftConnectionName] = useState('')
+  const [draftEndpoint, setDraftEndpoint] = useState('http://127.0.0.1:11434')
+  const [connectionFormError, setConnectionFormError] = useState('')
+  const [connectionNotice, setConnectionNotice] = useState('')
+  const [prompt, setPrompt] = useState('')
+  const [projectMode, setProjectMode] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [savingDraftId, setSavingDraftId] = useState('')
+  const [chatError, setChatError] = useState('')
+
+  const activeConversation = conversations.find(item => item.id === selectedConversationId) ?? null
+  const selectedConnection = connections.find(item => item.id === selectedConnectionId) ?? null
+  const availableModels = selectedConnection ? modelsByConnection[selectedConnection.id] ?? [] : []
+  const selectedModel = selectedConnection
+    ? selectedModelByConnection[selectedConnection.id] ?? availableModels[0]?.name ?? ''
+    : ''
+  const localProjectAccess = isNativeDesktop()
+
+  const persistConversations = useMemo(() => conversations.slice(-maxStoredConversations), [conversations])
+
+  useEffect(() => {
+    try {
+      const bounded = persistConversations.map(conversation => ({
+        ...conversation,
+        messages: conversation.messages.slice(-maxStoredMessages).map(message => ({
+          ...message,
+          content: message.content.slice(0, maxStoredMessageCharacters),
+        })),
+      }))
+      window.localStorage.setItem(conversationsStorageKey, JSON.stringify(bounded))
+      setConversationStorageError(null)
+    } catch (error) {
+      console.error('Could not save workbench conversations locally.', error)
+      setConversationStorageError(describeError(error))
+    }
+  }, [persistConversations])
+
+  const refreshProjects = async () => {
+    if (!isNativeDesktop()) return
+    setProjectError('')
+    try {
+      setProjects(await listSavedProjects())
+    } catch (error) {
+      console.error('Could not refresh local project workspaces.', error)
+      setProjectError(describeError(error))
+    }
+  }
+
+  useEffect(() => {
+    if (isNativeDesktop()) void refreshProjects()
+  }, [])
+
+  const checkConnection = async (connection: OllamaConnection) => {
+    setConnectionStatuses(current => ({
+      ...current,
+      [connection.id]: { state: 'checking', detail: 'Checking local Ollama…' },
+    }))
+    try {
+      const models = await fetchOllamaModels(connection)
+      setModelsByConnection(current => ({ ...current, [connection.id]: models }))
+      setSelectedModelByConnection(current => ({
+        ...current,
+        [connection.id]: current[connection.id] && models.some(model => model.name === current[connection.id])
+          ? current[connection.id]
+          : models[0]?.name ?? '',
+      }))
+      setConnectionStatuses(current => ({
+        ...current,
+        [connection.id]: {
+          state: 'connected',
+          detail: models.length > 0 ? `${models.length} model${models.length === 1 ? '' : 's'} available` : 'Connected, but no models are installed',
+        },
+      }))
+    } catch (error) {
+      console.error(`Could not connect to Ollama at ${connection.endpoint}.`, error)
+      setConnectionStatuses(current => ({
+        ...current,
+        [connection.id]: { state: 'error', detail: describeError(error) },
+      }))
+      setModelsByConnection(current => ({ ...current, [connection.id]: [] }))
+    }
+  }
+
+  useEffect(() => {
+    if (selectedConnection && !connectionStatuses[selectedConnection.id]) {
+      void checkConnection(selectedConnection)
+    }
+  }, [selectedConnection, connectionStatuses])
+
+  const saveConnections = (next: OllamaConnection[]): boolean => {
+    const error = saveOllamaConnections(next)
+    if (error) {
+      setConnectionStorageError(`Could not save provider settings: ${error}`)
+      return false
+    }
+    setConnectionStorageError(null)
+    setConnections(next)
+    return true
+  }
+
+  const addConnection = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setConnectionFormError('')
+    const name = draftConnectionName.trim()
+    if (!name) {
+      setConnectionFormError('Give this local Ollama connection a name.')
+      return
+    }
+    let endpoint: string
+    try {
+      endpoint = normalizeOllamaEndpoint(draftEndpoint)
+    } catch (error) {
+      setConnectionFormError(describeError(error))
+      return
+    }
+    if (connections.some(connection => connection.endpoint === endpoint)) {
+      setConnectionFormError('A connection to this Ollama endpoint already exists.')
+      return
+    }
+    const connection = { id: crypto.randomUUID(), name, endpoint }
+    if (!saveConnections([...connections, connection])) return
+    setSelectedConnectionId(connection.id)
+    setModelsByConnection(current => ({ ...current, [connection.id]: [] }))
+    setConnectionStatuses(current => ({ ...current, [connection.id]: { state: 'idle', detail: 'Not checked' } }))
+    setAddingConnection(false)
+    setDraftConnectionName('')
+    setConnectionNotice(`${connection.name} added.`)
+    void checkConnection(connection)
+  }
+
+  const removeConnection = (connection: OllamaConnection) => {
+    if (!window.confirm(`Remove the local connection "${connection.name}"?`)) return
+    const next = connections.filter(item => item.id !== connection.id)
+    if (!saveConnections(next)) return
+    setModelsByConnection(current => {
+      const updated = { ...current }
+      delete updated[connection.id]
+      return updated
+    })
+    setConnectionStatuses(current => {
+      const updated = { ...current }
+      delete updated[connection.id]
+      return updated
+    })
+    if (selectedConnectionId === connection.id) setSelectedConnectionId(next[0]?.id ?? '')
+  }
+
+  const createChat = () => {
+    const conversation = createConversation()
+    setConversations(current => [conversation, ...current])
+    setSelectedConversationId(conversation.id)
+    setPrompt('')
+    setProjectMode(false)
+    setChatError('')
+  }
+
+  const deleteChat = (conversation: Conversation) => {
+    if (!window.confirm(`Delete the local chat "${conversation.title}"?`)) return
+    const next = conversations.filter(item => item.id !== conversation.id)
+    setConversations(next)
+    if (selectedConversationId === conversation.id) setSelectedConversationId(next[0]?.id ?? '')
+    setDraftsByMessage(current => {
+      const updated = { ...current }
+      for (const message of conversation.messages) delete updated[message.id]
+      return updated
+    })
+  }
+
+  const appendMessage = (conversation: Conversation, message: WorkbenchMessage) => {
+    setConversations(current => {
+      const target = current.find(item => item.id === conversation.id)
+      const messages = [...(target?.messages ?? conversation.messages), message]
+      const title = target?.messages.length || conversation.messages.length
+        ? target?.title ?? conversation.title
+        : getConversationTitle(message.role === 'user' ? message.content : conversation.title)
+      const updated: Conversation = { ...conversation, title, updatedAt: Date.now(), messages }
+      return [updated, ...current.filter(item => item.id !== conversation.id)]
+    })
+  }
+
+  const sendMessage = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const content = prompt.trim()
+    if (!content || !selectedConnection || !selectedModel || sending) return
+
+    const conversation = activeConversation ?? createConversation()
+    if (!activeConversation) setSelectedConversationId(conversation.id)
+    const history = getHistory(conversation.messages)
+    const userMessage: WorkbenchMessage = { id: crypto.randomUUID(), role: 'user', content }
+    appendMessage(conversation, userMessage)
+    setPrompt('')
+    setChatError('')
+    setSending(true)
+
+    try {
+      if (projectMode) {
+        const response = await generateOllamaProjectDraft(selectedConnection, selectedModel, content, history)
+        const draft = parseProjectDraft(response)
+        const assistantMessage: WorkbenchMessage = {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          content: `Project draft ready: ${draft.summary}`,
+        }
+        appendMessage(conversation, assistantMessage)
+        setDraftsByMessage(current => ({
+          ...current,
+          [assistantMessage.id]: {
+            ...draft,
+            name: getConversationTitle(content),
+            savedProject: null,
+          },
+        }))
+      } else {
+        const response = await sendOllamaMessage(selectedConnection, selectedModel, content, history)
+        appendMessage(conversation, {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          content: response,
+        })
+      }
+    } catch (error) {
+      console.error(projectMode ? 'The local project generation failed.' : 'The local Ollama chat request failed.', error)
+      setChatError(describeError(error))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const updateDraftName = (messageId: string, name: string) => {
+    setDraftsByMessage(current => ({
+      ...current,
+      [messageId]: { ...current[messageId], name },
+    }))
+  }
+
+  const saveDraft = async (messageId: string) => {
+    const draft = draftsByMessage[messageId]
+    if (!draft || draft.savedProject || !isNativeDesktop()) return
+    setSavingDraftId(messageId)
+    setChatError('')
+    try {
+      const savedProject = await saveGeneratedProject(crypto.randomUUID(), draft.name, draft.files)
+      setDraftsByMessage(current => ({
+        ...current,
+        [messageId]: { ...current[messageId], savedProject },
+      }))
+      setProjects(current => [savedProject, ...current.filter(project => project.id !== savedProject.id)])
+    } catch (error) {
+      console.error('Could not save the approved generated project.', error)
+      setChatError(describeError(error))
+    } finally {
+      setSavingDraftId('')
+    }
+  }
+
+  return <div className="workbench-page">
+    <div className="page-heading workbench-heading"><div><p>LOCAL AI + PROJECT WORKSPACE</p><h1>AI Workbench</h1></div>
+      <button className="primary" onClick={createChat}><Plus/>New chat</button>
+    </div>
+    <p className="workbench-privacy-note">Chats are saved unencrypted in this TROJAN profile. Prompts go only to the loopback Ollama endpoint you select. Generated files are previewed and require your approval before saving; TROJAN never runs them.</p>
+    {(conversationStorageError || connectionStorageError || projectError) && <p className="workbench-error" role="alert">{conversationStorageError ?? connectionStorageError ?? projectError}</p>}
+    {connectionNotice && <p className="workbench-notice" role="status">{connectionNotice}</p>}
+    <div className="workbench-layout">
+      <aside className="panel workbench-sidebar">
+        <div className="workbench-sidebar-title"><span>LOCAL CHATS</span><button aria-label="New chat" title="New chat" onClick={createChat}><Plus/></button></div>
+        <div className="workbench-chat-list">{conversations.map(conversation =>
+          <div className={conversation.id === selectedConversationId ? 'workbench-chat-item active' : 'workbench-chat-item'} key={conversation.id}>
+            <button onClick={() => { setSelectedConversationId(conversation.id); setChatError('') }}>
+              <b>{conversation.title}</b><span>{conversation.messages.length} messages</span>
+            </button>
+            <button className="workbench-delete-chat" title={`Delete ${conversation.title}`} aria-label={`Delete ${conversation.title}`} onClick={() => deleteChat(conversation)}><Trash2/></button>
+          </div>)}
+          {conversations.length === 0 && <p className="workbench-sidebar-empty">Your private local chats will appear here.</p>}
+        </div>
+        <div className="workbench-sidebar-title connection-sidebar-title"><span>OLLAMA CONNECTION</span><button aria-label="Add Ollama connection" title="Add Ollama connection" onClick={() => { setAddingConnection(current => !current); setConnectionFormError('') }}><Plus/></button></div>
+        {addingConnection && <form className="workbench-add-connection" onSubmit={addConnection}>
+          <label>Name<input required maxLength={50} value={draftConnectionName} onChange={event => setDraftConnectionName(event.target.value)} placeholder="My local model"/></label>
+          <label>Loopback URL<input required maxLength={256} value={draftEndpoint} onChange={event => setDraftEndpoint(event.target.value)}/></label>
+          {connectionFormError && <p className="workbench-error" role="alert">{connectionFormError}</p>}
+          <button type="submit" className="primary"><Plus/>Add connection</button>
+        </form>}
+        <div className="workbench-provider-list">{connections.map(connection => {
+          const status = connectionStatuses[connection.id] ?? { state: 'idle' as const, detail: 'Not checked' }
+          return <div className={connection.id === selectedConnectionId ? 'workbench-provider active' : 'workbench-provider'} key={connection.id}>
+            <button onClick={() => setSelectedConnectionId(connection.id)}><Bot/><span><b>{connection.name}</b><small className={`provider-status ${status.state}`}>{status.detail}</small></span></button>
+            <button className="workbench-delete-chat" title={`Remove ${connection.name}`} aria-label={`Remove ${connection.name}`} onClick={() => removeConnection(connection)}><Trash2/></button>
+          </div>
+        })}</div>
+        <div className="workbench-sidebar-footer">
+          <button className="secondary-button" disabled={!selectedConnection || connectionStatuses[selectedConnection.id]?.state === 'checking'} onClick={() => selectedConnection && void checkConnection(selectedConnection)}><RefreshCw/>Refresh models</button>
+          <span>{projects.length} saved project{projects.length === 1 ? '' : 's'}</span>
+        </div>
+      </aside>
+      <section className="panel workbench-chat-panel">
+        <header className="workbench-chat-header">
+          <div><span>ACTIVE MODEL</span>
+            <select value={selectedConnectionId} onChange={event => setSelectedConnectionId(event.target.value)} disabled={connections.length === 0}>
+              {connections.length === 0 ? <option value="">Add an Ollama connection</option> : connections.map(connection => <option value={connection.id} key={connection.id}>{connection.name}</option>)}
+            </select>
+          </div>
+          <div><span>MODEL</span>
+            <select value={selectedModel} onChange={event => {
+              if (selectedConnection) setSelectedModelByConnection(current => ({ ...current, [selectedConnection.id]: event.target.value }))
+            }} disabled={availableModels.length === 0}>
+              {availableModels.length === 0 ? <option value="">No installed models</option> : availableModels.map(model => <option value={model.name} key={model.name}>{model.name}</option>)}
+            </select>
+          </div>
+        </header>
+        <div className="workbench-messages" aria-live="polite">
+          {activeConversation?.messages.map(message => {
+            const draft = draftsByMessage[message.id]
+            return <article className={`workbench-message ${message.role}`} key={message.id}>
+              <b>{message.role === 'user' ? 'You' : selectedModel || 'Ollama'}</b>
+              <p>{message.content}</p>
+              {draft && <section className="project-draft-preview">
+                <header><div><span>REVIEW BEFORE SAVING</span><b>{draft.files.length} generated file{draft.files.length === 1 ? '' : 's'}</b></div></header>
+                <label>Project name<input value={draft.name} maxLength={120} onChange={event => updateDraftName(message.id, event.target.value)} disabled={!!draft.savedProject}/></label>
+                <div className="project-draft-files">{draft.files.map(file =>
+                  <details key={file.path}>
+                    <summary><FileCode2/><span>{file.path}</span><ChevronDown/></summary>
+                    <pre>{file.content}</pre>
+                  </details>)}</div>
+                {draft.savedProject
+                  ? <p className="workbench-notice"><Check/>Saved to {draft.savedProject.path}</p>
+                  : <button className="primary" disabled={!localProjectAccess || savingDraftId === message.id || !draft.name.trim()} onClick={() => void saveDraft(message.id)}>
+                    <FolderGit2/>{!localProjectAccess ? 'Desktop app required to save' : savingDraftId === message.id ? 'Saving project…' : 'Save approved project'}
+                  </button>}
+                <p className="module-privacy">Files are stored in TROJAN’s application-data directory. Generated code is not executed.</p>
+              </section>}
+            </article>
+          })}
+          {!activeConversation?.messages.length && <div className="workbench-empty">
+            <Bot/><h2>Start with your local model</h2>
+            <p>Ask a question, or switch to Build project to generate a project draft you can review and save.</p>
+            {!selectedConnection && <span>Add a loopback Ollama connection in the left panel to begin.</span>}
+          </div>}
+          {sending && <p className="workbench-pending">{projectMode ? 'Preparing a local project draft…' : 'Local model is responding…'}</p>}
+        </div>
+        {chatError && <p className="workbench-error" role="alert">{chatError}</p>}
+        <form className="workbench-composer" onSubmit={event => void sendMessage(event)}>
+          <div className="workbench-mode-switch">
+            <button type="button" className={!projectMode ? 'active' : ''} onClick={() => setProjectMode(false)}>Chat</button>
+            <button type="button" className={projectMode ? 'active' : ''} onClick={() => setProjectMode(true)}><FolderGit2/>Build project</button>
+          </div>
+          <div className="workbench-input-row">
+            <textarea value={prompt} maxLength={6000} onChange={event => setPrompt(event.target.value)}
+              placeholder={projectMode ? 'Describe the project to generate…' : 'Chat with your local model…'}
+              disabled={!selectedConnection || !selectedModel || sending}/>
+            <button className="primary" type="submit" disabled={!selectedConnection || !selectedModel || !prompt.trim() || sending} aria-label={projectMode ? 'Generate project draft' : 'Send message'}><Send/></button>
+          </div>
+          <span>{projectMode ? 'The model returns a file draft; inspect each file before saving.' : 'Only the recent messages in this chat are sent with your prompt.'}</span>
+        </form>
+      </section>
+    </div>
+  </div>
+}
