@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
-  Activity, AppWindow, Bell, ChevronRight, CircleGauge, Fingerprint, FolderGit2, LayoutDashboard, Menu, Radio,
-  Network, Search, Settings, ShieldCheck, Terminal, X,
+  Activity, AppWindow, Bell, ChevronDown, ChevronRight, CircleGauge, Fingerprint, FolderGit2, LayoutDashboard, Menu, Network,
+  Pin, Radio, Search, Settings, ShieldCheck, Terminal, X,
   type LucideIcon,
 } from 'lucide-react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -13,20 +13,62 @@ import TaskbarPage from './TaskbarPage'
 import TerminalPage from './TerminalPage'
 import './App.css'
 
-type Page = 'Overview' | 'Modules' | 'Terminal' | 'AI Workbench' | 'Projects' | 'Taskbar' | 'Settings'
+type Page =
+  | 'Overview' | 'Taskbar' | 'Terminal' | 'Global Search'
+  | 'UnfilteredAI' | 'Automation' | 'Knowledge Base'
+  | 'Code Playground' | 'API Playground' | 'Database Studio' | 'Git Studio'
+  | 'JSON Studio' | 'Regex Lab' | 'Encoder Lab' | 'Diff Viewer'
+  | 'System Monitor' | 'Process Explorer' | 'Network Tools' | 'File Explorer'
+  | 'Digital Footprint' | 'Security Toolkit' | 'Port Inspector' | 'DNS Lookup'
+  | 'My Modules' | 'Module Marketplace' | 'Module Builder'
+  | 'Modules' | 'Projects' | 'Integrations' | 'Reports' | 'Activity Logs' | 'Settings'
 
-const navigationSections: { title: string; items: { label: Page; icon: LucideIcon }[] }[] = [
+const navigationSections: { title: string; items: { label: Page; icon: LucideIcon; status?: 'available' | 'unavailable' }[] }[] = [
   { title: 'COMMAND', items: [
     { label: 'Overview', icon: LayoutDashboard },
-    { label: 'Modules', icon: FolderGit2 },
-    { label: 'Terminal', icon: Terminal },
     { label: 'Taskbar', icon: AppWindow },
+    { label: 'Terminal', icon: Terminal },
+    { label: 'Global Search', icon: Search },
   ] },
-  { title: 'WORKSPACES', items: [
-    { label: 'AI Workbench', icon: FolderGit2 },
-    { label: 'Projects', icon: Network },
+  { title: 'INTELLIGENCE', items: [
+    { label: 'UnfilteredAI', icon: Fingerprint },
+    { label: 'Automation', icon: Activity, status: 'unavailable' },
+    { label: 'Knowledge Base', icon: FolderGit2, status: 'unavailable' },
   ] },
-  { title: 'APP', items: [
+  { title: 'DEVELOPMENT', items: [
+    { label: 'Code Playground', icon: Terminal, status: 'unavailable' },
+    { label: 'API Playground', icon: Network, status: 'unavailable' },
+    { label: 'Database Studio', icon: CircleGauge, status: 'unavailable' },
+    { label: 'Git Studio', icon: FolderGit2, status: 'unavailable' },
+  ] },
+  { title: 'UTILITIES', items: [
+    { label: 'JSON Studio', icon: FolderGit2, status: 'unavailable' },
+    { label: 'Regex Lab', icon: Search, status: 'unavailable' },
+    { label: 'Encoder Lab', icon: ShieldCheck, status: 'unavailable' },
+    { label: 'Diff Viewer', icon: FolderGit2, status: 'unavailable' },
+  ] },
+  { title: 'SYSTEM', items: [
+    { label: 'System Monitor', icon: Activity },
+    { label: 'Process Explorer', icon: Fingerprint },
+    { label: 'Network Tools', icon: Network },
+    { label: 'File Explorer', icon: FolderGit2, status: 'unavailable' },
+  ] },
+  { title: 'NETWORK & SECURITY', items: [
+    { label: 'Digital Footprint', icon: Fingerprint, status: 'unavailable' },
+    { label: 'Security Toolkit', icon: ShieldCheck, status: 'unavailable' },
+    { label: 'Port Inspector', icon: Network, status: 'unavailable' },
+    { label: 'DNS Lookup', icon: Radio, status: 'unavailable' },
+  ] },
+  { title: 'EXTENSIONS', items: [
+    { label: 'My Modules', icon: FolderGit2 },
+    { label: 'Module Marketplace', icon: FolderGit2, status: 'unavailable' },
+    { label: 'Module Builder', icon: FolderGit2, status: 'unavailable' },
+  ] },
+  { title: 'MANAGEMENT', items: [
+    { label: 'Projects', icon: FolderGit2 },
+    { label: 'Integrations', icon: Network, status: 'unavailable' },
+    { label: 'Reports', icon: CircleGauge, status: 'unavailable' },
+    { label: 'Activity Logs', icon: Activity, status: 'unavailable' },
     { label: 'Settings', icon: Settings },
   ] },
 ]
@@ -56,6 +98,21 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [noticeOpen, setNoticeOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [navigationQuery, setNavigationQuery] = useState('')
+  const [collapsedSections, setCollapsedSections] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('trojan.collapsed-navigation') ?? '[]') as string[]
+    } catch {
+      return []
+    }
+  })
+  const [pinnedPages, setPinnedPages] = useState<Page[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('trojan.pinned-navigation') ?? '[]') as Page[]
+    } catch {
+      return ['Terminal', 'UnfilteredAI', 'My Modules']
+    }
+  })
   const [showSplash, setShowSplash] = useState(true)
   const [monitor, setMonitor] = useState<LocalMonitorState>(() => ({
     status: isNativeDesktop() ? 'checking' : 'browser',
@@ -113,16 +170,55 @@ function App() {
     }
     window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler)
   }, [])
-  const navigate = (next: Page) => { setPage(next); setMenuOpen(false) }
+  useEffect(() => {
+    localStorage.setItem('trojan.collapsed-navigation', JSON.stringify(collapsedSections))
+  }, [collapsedSections])
+  useEffect(() => {
+    localStorage.setItem('trojan.pinned-navigation', JSON.stringify(pinnedPages))
+  }, [pinnedPages])
+  const navigate = (next: Page) => {
+    if (next === 'Global Search') {
+      setSearchOpen(true)
+      setTimeout(() => searchRef.current?.focus(), 0)
+      setMenuOpen(false)
+      return
+    }
+    setPage(next)
+    setMenuOpen(false)
+  }
+  const toggleSection = (title: string) => {
+    setCollapsedSections(current => current.includes(title)
+      ? current.filter(item => item !== title)
+      : [...current, title])
+  }
+  const togglePinned = (target: Page) => {
+    setPinnedPages(current => current.includes(target)
+      ? current.filter(item => item !== target)
+      : [...current, target].slice(-8))
+  }
+  const visiblePinned = pinnedPages
+    .map(label => navigationSections.flatMap(section => section.items).find(item => item.label === label))
+    .filter((item): item is { label: Page; icon: LucideIcon; status?: 'available' | 'unavailable' } => Boolean(item))
+  const normalizedNavigationQuery = navigationQuery.trim().toLowerCase()
   return <div className="app-shell">
     <aside className={menuOpen ? 'sidebar open' : 'sidebar'}>
       <div className="brand"><Stallion /><div><b>TROJAN</b><span>SECURITY INTELLIGENCE</span></div><button className="close-menu" aria-label="Close menu" onClick={() => setMenuOpen(false)}><X /></button></div>
-      <nav aria-label="Main navigation">{navigationSections.map(({ title, items }) =>
-        <div className="nav-section" key={title}>
-          <span className="nav-section-title">{title}</span>
-          {items.map(({ label, icon: Icon }) =>
-            <button key={label} aria-current={page === label ? 'page' : undefined} className={page === label ? 'nav-item active' : 'nav-item'} onClick={() => navigate(label)}><Icon /><span>{label}</span></button>)}
-        </div>)}</nav>
+      <label className="navigation-search"><Search/><input value={navigationQuery} onChange={event => setNavigationQuery(event.target.value)} placeholder="Find a tool" aria-label="Find a tool"/></label>
+      {visiblePinned.length > 0 && !normalizedNavigationQuery && <div className="pinned-navigation"><span className="nav-section-title">PINNED</span>{visiblePinned.map(({ label, icon: Icon }) =>
+        <button key={`pinned-${label}`} aria-current={page === label ? 'page' : undefined} className={page === label ? 'nav-item active' : 'nav-item'} onClick={() => navigate(label)}><Icon /><span>{label}</span></button>)}</div>}
+      <nav aria-label="Main navigation">{navigationSections.map(({ title, items }) => {
+        const filteredItems = items.filter(({ label }) => label.toLowerCase().includes(normalizedNavigationQuery))
+        if (normalizedNavigationQuery && filteredItems.length === 0) return null
+        const collapsed = !normalizedNavigationQuery && collapsedSections.includes(title)
+        return <div className="nav-section" key={title}>
+          <button className="nav-section-toggle" type="button" aria-expanded={!collapsed} onClick={() => toggleSection(title)}><span className="nav-section-title">{title}</span><ChevronDown className={collapsed ? 'collapsed' : ''}/></button>
+          {!collapsed && <div className="nav-section-items">{filteredItems.map(({ label, icon: Icon, status }) =>
+            <div className="nav-item-row" key={label}>
+              <button aria-current={page === label ? 'page' : undefined} className={page === label ? 'nav-item active' : 'nav-item'} onClick={() => navigate(label)}><Icon /><span>{label}</span>{status === 'unavailable' && <em>SOON</em>}</button>
+              <button className={pinnedPages.includes(label) ? 'pin-item pinned' : 'pin-item'} type="button" aria-label={`${pinnedPages.includes(label) ? 'Unpin' : 'Pin'} ${label}`} title={`${pinnedPages.includes(label) ? 'Unpin' : 'Pin'} ${label}`} onClick={() => togglePinned(label)}><Pin/></button>
+            </div>)}</div>}
+        </div>
+      })}</nav>
       <div className="sidebar-embers" aria-hidden="true">{Array.from({ length: 18 }, (_, index) =>
         <i key={index} style={{
           left: `${4 + (index * 37) % 92}%`,
@@ -221,12 +317,24 @@ function PanelTitle({title,eyebrow,children}:{title:string;eyebrow:string;childr
   return <header className="panel-title"><div><span>{eyebrow}</span><h2>{title}</h2></div>{children}</header>
 }
 function StandardPage({ page, monitor }: { page: Page; monitor: LocalMonitorState }) {
-  if (page === 'Modules') return <ModulesPage monitor={monitor}/>
+  if (page === 'Modules' || page === 'My Modules' || page === 'System Monitor' || page === 'Process Explorer' || page === 'Network Tools') return <ModulesPage monitor={monitor}/>
   if (page === 'Terminal') return <TerminalPage/>
-  if (page === 'AI Workbench') return <AIWorkbenchPage/>
+  if (page === 'UnfilteredAI') return <AIWorkbenchPage/>
   if (page === 'Projects') return <ProjectsPage/>
   if (page === 'Taskbar') return <TaskbarPage monitor={monitor}/>
-  return <SettingsPage/>
+  if (page === 'Settings') return <SettingsPage/>
+  return <UnavailableWorkspacePage page={page}/>
+}
+
+function UnavailableWorkspacePage({ page }: { page: Page }) {
+  return <>
+    <div className="page-heading"><div><p>NATIVE SERVICE NOT CONFIGURED</p><h1>{page}</h1></div></div>
+    <article className="panel unavailable-workspace">
+      <ShieldCheck/>
+      <h2>Workspace ready for integration</h2>
+      <p>This workspace is registered in TROJAN’s navigation, but its backend or provider has not been implemented yet. No results are simulated.</p>
+    </article>
+  </>
 }
 
 function SettingsPage() {
