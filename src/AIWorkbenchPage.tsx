@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
-  Bot, Check, ChevronDown, FileCode2, FolderGit2, Plus, RefreshCw, Send, Trash2,
+  Bot, Check, ChevronDown, Copy, Download, FileCode2, FolderGit2, Plus, RefreshCw, Search, Send, Trash2,
 } from 'lucide-react'
 import {
   fetchOllamaModels,
@@ -203,6 +203,8 @@ export default function AIWorkbenchPage() {
   const [sending, setSending] = useState(false)
   const [savingDraftId, setSavingDraftId] = useState('')
   const [chatError, setChatError] = useState('')
+  const [chatSearch, setChatSearch] = useState('')
+  const [copiedMessageId, setCopiedMessageId] = useState('')
 
   const activeConversation = conversations.find(item => item.id === selectedConversationId) ?? null
   const selectedConnection = connections.find(item => item.id === selectedConnectionId) ?? null
@@ -449,9 +451,50 @@ export default function AIWorkbenchPage() {
     }
   }
 
+  const filteredConversations = conversations.filter(conversation => {
+    const query = chatSearch.trim().toLowerCase()
+    if (!query) return true
+    return conversation.title.toLowerCase().includes(query)
+      || conversation.messages.some(message => message.content.toLowerCase().includes(query))
+  })
+
+  const exportConversation = () => {
+    if (!activeConversation) return
+    const markdown = [
+      `# ${activeConversation.title}`,
+      '',
+      ...activeConversation.messages.flatMap(message => [
+        `## ${message.role === 'user' ? 'You' : 'UnfilteredAI'}`,
+        '',
+        message.content,
+        '',
+      ]),
+    ].join('\n')
+    const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }))
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `${activeConversation.title.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'unfilteredai-chat'}.md`
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const copyMessage = async (message: WorkbenchMessage) => {
+    try {
+      await navigator.clipboard.writeText(message.content)
+      setCopiedMessageId(message.id)
+      window.setTimeout(() => setCopiedMessageId(current => current === message.id ? '' : current), 1600)
+    } catch (error) {
+      console.error('Could not copy the AI response.', error)
+      setChatError('Could not copy the response to the clipboard.')
+    }
+  }
+
   return <div className="workbench-page">
-    <div className="page-heading workbench-heading"><div><p>LOCAL AI + PROJECT WORKSPACE</p><h1>AI Workbench</h1></div>
-      <button className="primary" onClick={createChat}><Plus/>New chat</button>
+    <div className="page-heading workbench-heading"><div><p>LOCAL AI + PROJECT WORKSPACE</p><h1>UnfilteredAI</h1></div>
+      <div className="workbench-heading-actions">
+        <button className="secondary-button" disabled={!activeConversation} onClick={exportConversation}><Download/>Export chat</button>
+        <button className="primary" onClick={createChat}><Plus/>New chat</button>
+      </div>
     </div>
     <p className="workbench-privacy-note">Chats are saved unencrypted in this TROJAN profile. Prompts go only to the loopback Ollama endpoint you select. Generated files are previewed and require your approval before saving; TROJAN never runs them.</p>
     {(conversationStorageError || connectionStorageError || projectError) && <p className="workbench-error" role="alert">{conversationStorageError ?? connectionStorageError ?? projectError}</p>}
@@ -459,7 +502,8 @@ export default function AIWorkbenchPage() {
     <div className="workbench-layout">
       <aside className="panel workbench-sidebar">
         <div className="workbench-sidebar-title"><span>LOCAL CHATS</span><button aria-label="New chat" title="New chat" onClick={createChat}><Plus/></button></div>
-        <div className="workbench-chat-list">{conversations.map(conversation =>
+        <label className="workbench-chat-search"><Search/><input value={chatSearch} onChange={event => setChatSearch(event.target.value)} placeholder="Search chats" aria-label="Search chats"/></label>
+        <div className="workbench-chat-list">{filteredConversations.map(conversation =>
           <div className={conversation.id === selectedConversationId ? 'workbench-chat-item active' : 'workbench-chat-item'} key={conversation.id}>
             <button onClick={() => { setSelectedConversationId(conversation.id); setChatError('') }}>
               <b>{conversation.title}</b><span>{conversation.messages.length} messages</span>
@@ -467,6 +511,7 @@ export default function AIWorkbenchPage() {
             <button className="workbench-delete-chat" title={`Delete ${conversation.title}`} aria-label={`Delete ${conversation.title}`} onClick={() => deleteChat(conversation)}><Trash2/></button>
           </div>)}
           {conversations.length === 0 && <p className="workbench-sidebar-empty">Your private local chats will appear here.</p>}
+          {conversations.length > 0 && filteredConversations.length === 0 && <p className="workbench-sidebar-empty">No chats match your search.</p>}
         </div>
         <div className="workbench-sidebar-title connection-sidebar-title"><span>OLLAMA CONNECTION</span><button aria-label="Add Ollama connection" title="Add Ollama connection" onClick={() => { setAddingConnection(current => !current); setConnectionFormError('') }}><Plus/></button></div>
         {addingConnection && <form className="workbench-add-connection" onSubmit={addConnection}>
@@ -506,7 +551,7 @@ export default function AIWorkbenchPage() {
           {activeConversation?.messages.map(message => {
             const draft = draftsByMessage[message.id]
             return <article className={`workbench-message ${message.role}`} key={message.id}>
-              <b>{message.role === 'user' ? 'You' : selectedModel || 'Ollama'}</b>
+              <div className="workbench-message-heading"><b>{message.role === 'user' ? 'You' : selectedModel || 'UnfilteredAI'}</b>{message.role === 'assistant' && <button type="button" className="workbench-copy-message" onClick={() => void copyMessage(message)}><Copy/><span>{copiedMessageId === message.id ? 'Copied' : 'Copy'}</span></button>}</div>
               <p>{message.content}</p>
               {draft && <section className="project-draft-preview">
                 <header><div><span>REVIEW BEFORE SAVING</span><b>{draft.files.length} generated file{draft.files.length === 1 ? '' : 's'}</b></div></header>

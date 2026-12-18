@@ -9,6 +9,7 @@ import { isNativeDesktop, readLocalSystemHealth, type LocalMonitorState } from '
 import { listSavedProjects, type SavedProject } from './core/desktopModules'
 import { applyTheme, loadTheme, themePresets, type TrojanTheme } from './core/theme'
 import AIWorkbenchPage from './AIWorkbenchPage'
+import JSONStudioPage from './JSONStudioPage'
 import ModulesPage from './ModulesPage'
 import ProjectsPage from './ProjectsPage'
 import TaskbarPage from './TaskbarPage'
@@ -44,7 +45,7 @@ const navigationSections: { title: string; items: { label: Page; icon: LucideIco
     { label: 'Git Studio', icon: FolderGit2, status: 'unavailable' },
   ] },
   { title: 'UTILITIES', items: [
-    { label: 'JSON Studio', icon: FolderGit2, status: 'unavailable' },
+    { label: 'JSON Studio', icon: FolderGit2 },
     { label: 'Regex Lab', icon: Search, status: 'unavailable' },
     { label: 'Encoder Lab', icon: ShieldCheck, status: 'unavailable' },
     { label: 'Diff Viewer', icon: FolderGit2, status: 'unavailable' },
@@ -387,6 +388,7 @@ function StandardPage({ page, monitor, theme, onThemeChange }: { page: Page; mon
   if (page === 'Modules' || page === 'My Modules' || page === 'System Monitor' || page === 'Process Explorer' || page === 'Network Tools') return <ModulesPage monitor={monitor}/>
   if (page === 'Terminal') return <TerminalPage/>
   if (page === 'UnfilteredAI') return <AIWorkbenchPage/>
+  if (page === 'JSON Studio') return <JSONStudioPage/>
   if (page === 'Projects') return <ProjectsPage/>
   if (page === 'Taskbar') return <TaskbarPage monitor={monitor}/>
   if (page === 'Settings') return <SettingsPage theme={theme} onThemeChange={onThemeChange}/>
