@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
-  Bot, Check, ChevronDown, Copy, Download, FileCode2, FolderGit2, Plus, RefreshCw, Search, Send, Trash2,
+  Bot, Check, ChevronDown, Copy, Download, FileCode2, FolderGit2, HardDrive, Plus, RefreshCw, Search, Send, Trash2, Upload,
 } from 'lucide-react'
 import {
   deleteAIProviderKey,
   fetchProviderModels,
   generateAIProjectDraft,
   loadOllamaConnections,
+  normalizeLocalAIEndpoint,
   normalizeOpenAIEndpoint,
   normalizeOllamaEndpoint,
   pullOllamaModel,
@@ -18,9 +19,14 @@ import {
   type OllamaModel,
 } from './core/ollama'
 import {
+  deleteLocalModelFile,
+  getLocalModelDirectory,
+  importLocalModelFile,
+  listLocalModelFiles,
   listSavedProjects,
   saveGeneratedProject,
   type GeneratedProjectFile,
+  type LocalModelFile,
   type SavedProject,
 } from './core/desktopModules'
 import { isNativeDesktop } from './core/monitoring'
@@ -170,6 +176,17 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+function formatModelSize(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let value = bytes
+  let unitIndex = 0
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024
+    unitIndex += 1
+  }
+  return `${value.toFixed(unitIndex > 0 ? 1 : 0)} ${units[unitIndex]}`
+}
+
 function getConversationTitle(prompt: string): string {
   const firstLine = prompt.trim().split(/\r?\n/)[0] ?? ''
   return firstLine.slice(0, 48) || 'New chat'
@@ -196,6 +213,10 @@ export default function AIWorkbenchPage() {
   const [selectedModelByConnection, setSelectedModelByConnection] = useState<Record<string, string>>({})
   const [draftsByMessage, setDraftsByMessage] = useState<Record<string, DraftState>>({})
   const [projects, setProjects] = useState<SavedProject[]>([])
+  const [localModelFiles, setLocalModelFiles] = useState<LocalModelFile[]>([])
+  const [localModelDirectory, setLocalModelDirectory] = useState('')
+  const [localModelError, setLocalModelError] = useState('')
+  const [localModelBusy, setLocalModelBusy] = useState(false)
   const [projectError, setProjectError] = useState('')
   const [addingConnection, setAddingConnection] = useState(false)
   const [draftConnectionName, setDraftConnectionName] = useState('')
@@ -258,10 +279,58 @@ export default function AIWorkbenchPage() {
     if (isNativeDesktop()) void refreshProjects()
   }, [])
 
+  const refreshLocalModelFiles = async () => {
+    if (!isNativeDesktop()) return
+    try {
+      setLocalModelDirectory(await getLocalModelDirectory())
+      setLocalModelFiles(await listLocalModelFiles())
+      setLocalModelError('')
+    } catch (error) {
+      console.error('Could not load imported local AI model files.', error)
+      setLocalModelError(describeError(error))
+    }
+  }
+
+  useEffect(() => {
+    if (isNativeDesktop()) void refreshLocalModelFiles()
+  }, [])
+
+  const importModelFile = async () => {
+    if (!isNativeDesktop() || localModelBusy) return
+    setLocalModelBusy(true)
+    setLocalModelError('')
+    try {
+      const imported = await importLocalModelFile()
+      if (imported) {
+        setLocalModelFiles(current => [...current, imported].sort((left, right) => left.name.localeCompare(right.name)))
+        setConnectionNotice(`${imported.name} imported. LocalAI model name: ${imported.runtimeModelName}.`)
+      }
+    } catch (error) {
+      console.error('Could not import a local GGUF model.', error)
+      setLocalModelError(describeError(error))
+    } finally {
+      setLocalModelBusy(false)
+    }
+  }
+
+  const removeModelFile = async (model: LocalModelFile) => {
+    if (!window.confirm(`Remove "${model.name}" from TROJAN's local model library? This deletes the imported copy, not the original file.`)) return
+    setLocalModelError('')
+    try {
+      await deleteLocalModelFile(model.name)
+      setLocalModelFiles(current => current.filter(item => item.name !== model.name))
+      setConnectionNotice(`${model.name} removed from the local model library.`)
+    } catch (error) {
+      console.error(`Could not remove local model "${model.name}".`, error)
+      setLocalModelError(describeError(error))
+    }
+  }
+
   const checkConnection = async (connection: OllamaConnection) => {
+    const providerName = connection.provider === 'ollama' ? 'Ollama' : connection.provider === 'localai' ? 'LocalAI' : 'API'
     setConnectionStatuses(current => ({
       ...current,
-      [connection.id]: { state: 'checking', detail: `Checking ${connection.provider === 'ollama' ? 'Ollama' : 'API'} provider…` },
+      [connection.id]: { state: 'checking', detail: `Checking ${providerName}…` },
     }))
     try {
       const models = await fetchProviderModels(connection)
@@ -318,7 +387,9 @@ export default function AIWorkbenchPage() {
     try {
       endpoint = draftProvider === 'ollama'
         ? normalizeOllamaEndpoint(draftEndpoint)
-        : normalizeOpenAIEndpoint(draftEndpoint)
+        : draftProvider === 'localai'
+          ? normalizeLocalAIEndpoint(draftEndpoint)
+          : normalizeOpenAIEndpoint(draftEndpoint)
     } catch (error) {
       setConnectionFormError(describeError(error))
       return
@@ -558,7 +629,7 @@ export default function AIWorkbenchPage() {
         <button className="primary" onClick={createChat}><Plus/>New chat</button>
       </div>
     </div>
-    <p className="workbench-privacy-note">Chats and provider settings are saved unencrypted in this TROJAN profile. Prompts go to the Ollama service or API endpoint you select. API keys are stored in Windows Credential Manager. Generated files require your approval before saving; TROJAN never runs them.</p>
+    <p className="workbench-privacy-note">Chats and provider settings are saved in this TROJAN profile. Imported GGUF files stay on this computer; configure LocalAI to use TROJAN’s model folder before chatting with them. Prompts go only to your selected local service or API. External API keys are stored in Windows Credential Manager.</p>
     {(conversationStorageError || connectionStorageError || projectError) && <p className="workbench-error" role="alert">{conversationStorageError ?? connectionStorageError ?? projectError}</p>}
     {connectionNotice && <p className="workbench-notice" role="status">{connectionNotice}</p>}
     <div className="workbench-layout">
@@ -575,24 +646,38 @@ export default function AIWorkbenchPage() {
           {conversations.length === 0 && <p className="workbench-sidebar-empty">Your private local chats will appear here.</p>}
           {conversations.length > 0 && filteredConversations.length === 0 && <p className="workbench-sidebar-empty">No chats match your search.</p>}
         </div>
-        <div className="workbench-sidebar-title connection-sidebar-title"><span>AI PROVIDERS</span><button aria-label="Add AI provider" title="Add AI provider" onClick={() => { setAddingConnection(current => !current); setConnectionFormError('') }}><Plus/></button></div>
+        <div className="workbench-sidebar-title local-models-title"><span>LOCAL GGUF MODELS</span><button aria-label="Import a GGUF model" title="Import a GGUF model" disabled={!isNativeDesktop() || localModelBusy} onClick={() => void importModelFile()}><Upload/></button></div>
+        {localModelFiles.length > 0 && <div className="local-model-list">{localModelFiles.map(model =>
+          <div className="local-model-item" key={model.name}>
+            <HardDrive/>
+            <span><b title={model.name}>{model.name}</b><small>{formatModelSize(model.sizeBytes)} · LocalAI: {model.runtimeModelName}</small></span>
+            <button type="button" className="workbench-delete-chat" title={`Remove ${model.name}`} aria-label={`Remove ${model.name}`} onClick={() => void removeModelFile(model)}><Trash2/></button>
+          </div>)}</div>}
+        {!isNativeDesktop() && <p className="workbench-sidebar-empty">GGUF import is available in the Windows desktop app.</p>}
+        {isNativeDesktop() && localModelFiles.length === 0 && !localModelError && <p className="workbench-sidebar-empty">No GGUF files imported yet.</p>}
+        {localModelError && <p className="workbench-error local-model-error" role="alert">{localModelError}</p>}
+        <p className="local-model-help">Imported files are copied here with LocalAI configs. Configure LocalAI to scan this directory before selecting its imported model name in the chat.</p>
+        {localModelDirectory && <code className="local-model-directory" title={localModelDirectory}>{localModelDirectory}</code>}
+        <div className="workbench-sidebar-title connection-sidebar-title"><span>AI CONNECTIONS</span><button aria-label="Add AI connection" title="Add AI connection" onClick={() => { setAddingConnection(current => !current); setConnectionFormError('') }}><Plus/></button></div>
         {addingConnection && <form className="workbench-add-connection" onSubmit={addConnection}>
           <label>Provider<select value={draftProvider} onChange={event => {
-            const provider = event.target.value as OllamaConnection['provider']
+            const value = event.target.value
+            if (value !== 'ollama' && value !== 'localai' && value !== 'openai-compatible') return
+            const provider: OllamaConnection['provider'] = value
             setDraftProvider(provider)
-            setDraftEndpoint(provider === 'ollama' ? 'http://127.0.0.1:11434' : 'https://api.openai.com/v1')
-          }}><option value="ollama">Ollama (local models)</option><option value="openai-compatible">OpenAI-compatible API</option></select></label>
-          <label>Name<input required maxLength={50} value={draftConnectionName} onChange={event => setDraftConnectionName(event.target.value)} placeholder={draftProvider === 'ollama' ? 'My local model' : 'My API provider'}/></label>
-          <label>{draftProvider === 'ollama' ? 'Loopback URL' : 'API base URL'}<input required maxLength={256} value={draftEndpoint} onChange={event => setDraftEndpoint(event.target.value)}/></label>
+            setDraftEndpoint(provider === 'ollama' ? 'http://127.0.0.1:11434' : provider === 'localai' ? 'http://127.0.0.1:8080/v1' : 'https://api.openai.com/v1')
+          }}><option value="ollama">Ollama models</option><option value="localai">LocalAI GGUF library</option><option value="openai-compatible">External OpenAI-compatible API</option></select></label>
+          <label>Name<input required maxLength={50} value={draftConnectionName} onChange={event => setDraftConnectionName(event.target.value)} placeholder={draftProvider === 'ollama' ? 'My Ollama service' : draftProvider === 'localai' ? 'My LocalAI server' : 'My API provider'}/></label>
+          <label>{draftProvider === 'ollama' ? 'Loopback URL' : draftProvider === 'localai' ? 'LocalAI loopback URL' : 'API base URL'}<input required maxLength={256} value={draftEndpoint} onChange={event => setDraftEndpoint(event.target.value)}/></label>
           {draftProvider === 'openai-compatible' && <label>API key (optional)<input type="password" autoComplete="new-password" maxLength={5120} value={draftApiKey} onChange={event => setDraftApiKey(event.target.value)} placeholder="Saved to Windows Credential Manager"/></label>}
           {connectionFormError && <p className="workbench-error" role="alert">{connectionFormError}</p>}
           {draftProvider === 'openai-compatible' && !isNativeDesktop() && <p className="module-privacy">API keys can only be saved in the TROJAN Windows desktop app.</p>}
-          <button type="submit" className="primary"><Plus/>Add provider</button>
+          <button type="submit" className="primary"><Plus/>Add connection</button>
         </form>}
         <div className="workbench-provider-list">{connections.map(connection => {
           const status = connectionStatuses[connection.id] ?? { state: 'idle' as const, detail: 'Not checked' }
           return <div className={connection.id === selectedConnectionId ? 'workbench-provider active' : 'workbench-provider'} key={connection.id}>
-            <button onClick={() => setSelectedConnectionId(connection.id)}><Bot/><span><b>{connection.name}</b><small>{connection.provider === 'ollama' ? 'OLLAMA' : 'OPENAI-COMPATIBLE'}</small><small className={`provider-status ${status.state}`}>{status.detail}</small></span></button>
+            <button onClick={() => setSelectedConnectionId(connection.id)}><Bot/><span><b>{connection.name}</b><small>{connection.provider === 'ollama' ? 'OLLAMA' : connection.provider === 'localai' ? 'LOCALAI' : 'EXTERNAL API'}</small><small className={`provider-status ${status.state}`}>{status.detail}</small></span></button>
             <button className="workbench-delete-chat" title={`Remove ${connection.name}`} aria-label={`Remove ${connection.name}`} onClick={() => void removeConnection(connection)}><Trash2/></button>
           </div>
         })}</div>
@@ -648,7 +733,7 @@ export default function AIWorkbenchPage() {
           {!activeConversation?.messages.length && <div className="workbench-empty">
             <Bot/><h2>Start with an AI model</h2>
             <p>Ask a question, or switch to Build project to generate a project draft you can review and save.</p>
-            {!selectedConnection && <span>Add an Ollama connection or OpenAI-compatible API provider in the left panel to begin.</span>}
+            {!selectedConnection && <span>Add an Ollama or LocalAI connection, or an external API connection, in the left panel to begin.</span>}
           </div>}
           {sending && <p className="workbench-pending">{projectMode ? 'Preparing a project draft…' : 'AI provider is responding…'}</p>}
         </div>

@@ -7,7 +7,7 @@ export type OllamaConnection = {
   id: string
   name: string
   endpoint: string
-  provider: 'ollama' | 'openai-compatible'
+  provider: 'ollama' | 'localai' | 'openai-compatible'
   apiKeyConfigured?: boolean
 }
 
@@ -36,7 +36,7 @@ function isOllamaConnection(value: unknown): value is OllamaConnection {
     && typeof value.name === 'string'
     && value.name.trim().length > 0
     && typeof value.endpoint === 'string'
-    && (value.provider === undefined || value.provider === 'ollama' || value.provider === 'openai-compatible')
+    && (value.provider === undefined || value.provider === 'ollama' || value.provider === 'localai' || value.provider === 'openai-compatible')
     && (value.apiKeyConfigured === undefined || typeof value.apiKeyConfigured === 'boolean')
 }
 
@@ -86,6 +86,25 @@ export function normalizeOpenAIEndpoint(value: string): string {
   return `${endpoint.origin}${path}`
 }
 
+export function normalizeLocalAIEndpoint(value: string): string {
+  let endpoint: URL
+  try {
+    endpoint = new URL(value.trim())
+  } catch {
+    throw new Error('Enter a valid LocalAI loopback URL, such as http://127.0.0.1:8080/v1.')
+  }
+  const loopbackHosts = ['localhost', '127.0.0.1', '[::1]']
+  if (endpoint.protocol !== 'http:'
+    || !loopbackHosts.includes(endpoint.hostname.toLowerCase())
+    || endpoint.username
+    || endpoint.password
+    || endpoint.search
+    || endpoint.hash) {
+    throw new Error('LocalAI connections must use loopback HTTP without credentials or query parameters.')
+  }
+  return `${endpoint.origin}${endpoint.pathname.replace(/\/+$/, '')}`
+}
+
 function normalizeConnection(connection: OllamaConnection): OllamaConnection {
   const provider = connection.provider ?? 'ollama'
   return {
@@ -93,7 +112,9 @@ function normalizeConnection(connection: OllamaConnection): OllamaConnection {
     provider,
     endpoint: provider === 'ollama'
       ? normalizeOllamaEndpoint(connection.endpoint)
-      : normalizeOpenAIEndpoint(connection.endpoint),
+      : provider === 'localai'
+        ? normalizeLocalAIEndpoint(connection.endpoint)
+        : normalizeOpenAIEndpoint(connection.endpoint),
     apiKeyConfigured: provider === 'openai-compatible' && connection.apiKeyConfigured === true,
   }
 }
@@ -183,23 +204,27 @@ function requireCompatibleProvider(connection: OllamaConnection): void {
 }
 
 export async function fetchProviderModels(connection: OllamaConnection): Promise<OllamaModel[]> {
-  if (connection.provider !== 'openai-compatible') return fetchOllamaModels(connection)
-  requireCompatibleProvider(connection)
-  const apiKey = await getApiKey(connection)
-  const response = await fetchWithTimeout(`${getOpenAIEndpoint(connection)}/models`, {
+  if (connection.provider === 'ollama') return fetchOllamaModels(connection)
+  if (connection.provider !== 'localai') requireCompatibleProvider(connection)
+  const providerName = connection.provider === 'localai' ? 'LocalAI' : 'API provider'
+  const apiKey = connection.provider === 'localai' ? '' : await getApiKey(connection)
+  const endpoint = connection.provider === 'localai'
+    ? normalizeLocalAIEndpoint(connection.endpoint)
+    : getOpenAIEndpoint(connection)
+  const response = await fetchWithTimeout(`${endpoint}/models`, {
     headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
   })
-  if (!response.ok) throw new Error(`The API provider returned HTTP ${response.status} while listing models.`)
+  if (!response.ok) throw new Error(`${providerName} returned HTTP ${response.status} while listing models.`)
 
   const payload: unknown = await response.json()
   if (!isRecord(payload) || !Array.isArray(payload.data)) {
-    throw new Error('The API provider returned an invalid model list.')
+    throw new Error(`${providerName} returned an invalid model list.`)
   }
   const models = payload.data
     .filter((model): model is Record<string, unknown> => isRecord(model) && typeof model.id === 'string')
     .map(model => ({ name: model.id as string }))
   if (models.length !== payload.data.length || models.some(model => !model.name.trim())) {
-    throw new Error('The API provider returned an invalid model list.')
+    throw new Error(`${providerName} returned an invalid model list.`)
   }
   return models
 }
@@ -277,9 +302,12 @@ async function sendCompatibleChat(
   model: string,
   messages: OllamaChatMessage[],
 ): Promise<string> {
-  requireCompatibleProvider(connection)
-  const apiKey = await getApiKey(connection)
-  const response = await fetchWithTimeout(`${getOpenAIEndpoint(connection)}/chat/completions`, {
+  if (connection.provider !== 'localai') requireCompatibleProvider(connection)
+  const apiKey = connection.provider === 'localai' ? '' : await getApiKey(connection)
+  const endpoint = connection.provider === 'localai'
+    ? normalizeLocalAIEndpoint(connection.endpoint)
+    : getOpenAIEndpoint(connection)
+  const response = await fetchWithTimeout(`${endpoint}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -287,7 +315,8 @@ async function sendCompatibleChat(
     },
     body: JSON.stringify({ model, messages, stream: false }),
   }, 120_000)
-  if (!response.ok) throw new Error(`The API provider returned HTTP ${response.status} while generating a response.`)
+  const providerName = connection.provider === 'localai' ? 'LocalAI' : 'API provider'
+  if (!response.ok) throw new Error(`${providerName} returned HTTP ${response.status} while generating a response.`)
 
   const payload: unknown = await response.json()
   if (!isRecord(payload)
@@ -295,7 +324,7 @@ async function sendCompatibleChat(
     || !isRecord(payload.choices[0])
     || !isRecord(payload.choices[0].message)
     || typeof payload.choices[0].message.content !== 'string') {
-    throw new Error('The API provider returned an invalid chat response.')
+    throw new Error(`${providerName} returned an invalid chat response.`)
   }
   return payload.choices[0].message.content
 }
@@ -331,7 +360,7 @@ async function sendProviderChat(
   model: string,
   messages: OllamaChatMessage[],
 ): Promise<string> {
-  if (connection.provider === 'openai-compatible') {
+  if (connection.provider === 'openai-compatible' || connection.provider === 'localai') {
     return sendCompatibleChat(connection, model, messages)
   }
   return sendOllamaChat(connection, model, messages)

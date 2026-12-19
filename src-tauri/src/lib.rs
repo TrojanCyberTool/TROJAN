@@ -73,6 +73,14 @@ struct NetworkInterface {
     total_transmitted_bytes: u64,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalModelFile {
+    name: String,
+    size_bytes: u64,
+    runtime_model_name: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GeneratedProjectFile {
@@ -724,6 +732,229 @@ fn delete_ai_api_key(provider_id: String) -> Result<(), String> {
     credentials::delete_api_key(&provider_id)
 }
 
+fn model_files_directory(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|path| path.join("local-models"))
+        .map_err(|error| format!("Could not locate TROJAN's local model directory: {error}"))
+}
+
+fn model_file_details(path: &Path) -> Result<LocalModelFile, String> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| format!("Could not inspect local model file: {error}"))?;
+    if !metadata.file_type().is_file() {
+        return Err("The selected model path is not a regular file.".to_string());
+    }
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "The model filename is not valid UTF-8.".to_string())?
+        .to_string();
+    Ok(LocalModelFile {
+        runtime_model_name: localai_model_name(&name),
+        name,
+        size_bytes: metadata.len(),
+    })
+}
+
+fn localai_model_name(file_name: &str) -> String {
+    let stem = Path::new(file_name)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("model");
+    let normalized = stem
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                character.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string();
+    format!(
+        "trojan-{}",
+        if normalized.is_empty() {
+            "model"
+        } else {
+            &normalized
+        }
+    )
+}
+
+fn localai_model_config(file_name: &str) -> String {
+    let escaped_file_name = file_name.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "name: {}\nbackend: llama-cpp\nparameters:\n  model: \"{}\"\n",
+        localai_model_name(file_name),
+        escaped_file_name
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn pick_gguf_file() -> Result<Option<PathBuf>, String> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        CommDlgExtendedError, GetOpenFileNameW, OPENFILENAMEW, OFN_EXPLORER, OFN_FILEMUSTEXIST,
+        OFN_PATHMUSTEXIST,
+    };
+
+    let filter = "GGUF model files\0*.gguf\0All files\0*.*\0\0"
+        .encode_utf16()
+        .collect::<Vec<_>>();
+    let title = "Add a local GGUF model\0".encode_utf16().collect::<Vec<_>>();
+    let mut file_buffer = vec![0u16; 32_768];
+    let mut dialog: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+    dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    dialog.lpstrFilter = filter.as_ptr();
+    dialog.lpstrFile = file_buffer.as_mut_ptr();
+    dialog.nMaxFile = file_buffer.len() as u32;
+    dialog.lpstrTitle = title.as_ptr();
+    dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+
+    if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
+        let error = unsafe { CommDlgExtendedError() };
+        if error == 0 {
+            return Ok(None);
+        }
+        return Err(format!("The Windows model file picker failed (error {error})."));
+    }
+    let end = file_buffer
+        .iter()
+        .position(|character| *character == 0)
+        .unwrap_or(file_buffer.len());
+    Ok(Some(PathBuf::from(String::from_utf16_lossy(
+        &file_buffer[..end],
+    ))))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn pick_gguf_file() -> Result<Option<PathBuf>, String> {
+    Err("GGUF model import is currently available only on Windows.".to_string())
+}
+
+#[tauri::command]
+fn list_local_model_files(app: AppHandle) -> Result<Vec<LocalModelFile>, String> {
+    let directory = model_files_directory(&app)?;
+    if !directory.exists() {
+        return Ok(Vec::new());
+    }
+
+    let entries = fs::read_dir(&directory)
+        .map_err(|error| format!("Could not list local AI models: {error}"))?;
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("Could not read a local model entry: {error}"))?;
+        let path = entry.path();
+        if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("gguf")) {
+            files.push(model_file_details(&path)?);
+        }
+    }
+    files.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+    Ok(files)
+}
+
+#[tauri::command]
+fn get_local_model_directory(app: AppHandle) -> Result<String, String> {
+    model_files_directory(&app).map(|path| path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn import_local_model_file(app: AppHandle) -> Result<Option<LocalModelFile>, String> {
+    let Some(source) = pick_gguf_file()? else {
+        return Ok(None);
+    };
+    if !source
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("gguf"))
+    {
+        return Err("Choose a model file with the .gguf extension.".to_string());
+    }
+
+    let source_details = model_file_details(&source)?;
+    if source_details.size_bytes == 0 {
+        return Err("The selected GGUF model file is empty.".to_string());
+    }
+    let directory = model_files_directory(&app)?;
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create the local model directory: {error}"))?;
+    let destination = directory.join(&source_details.name);
+    let mut input = fs::File::open(&source)
+        .map_err(|error| format!("Could not open the selected model file: {error}"))?;
+    let runtime_model_name = localai_model_name(&source_details.name);
+    let config_path = directory.join(format!("{runtime_model_name}.yaml"));
+    if config_path.exists() {
+        return Err(format!(
+            "A LocalAI model named '{runtime_model_name}' is already configured."
+        ));
+    }
+
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&destination)
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                format!("A local model named '{}' is already imported.", source_details.name)
+            } else {
+                format!("Could not create the local model file: {error}")
+            }
+        })?;
+    if let Err(error) = std::io::copy(&mut input, &mut output) {
+        drop(output);
+        let _ = fs::remove_file(&destination);
+        return Err(format!("Could not copy the selected model file: {error}"));
+    }
+    drop(output);
+    let mut model_config = match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&config_path)
+    {
+        Ok(file) => file,
+        Err(error) => {
+            let _ = fs::remove_file(&destination);
+            return Err(format!("Could not create the LocalAI model configuration: {error}"));
+        }
+    };
+    if let Err(error) = model_config.write_all(localai_model_config(&source_details.name).as_bytes()) {
+        drop(model_config);
+        let _ = fs::remove_file(&config_path);
+        let _ = fs::remove_file(&destination);
+        return Err(format!("Could not write the LocalAI model configuration: {error}"));
+    }
+    model_file_details(&destination).map(Some)
+}
+
+#[tauri::command]
+fn delete_local_model_file(app: AppHandle, name: String) -> Result<(), String> {
+    if name.is_empty()
+        || name.len() > 255
+        || name.chars().any(|character| matches!(character, '/' | '\\' | ':'))
+        || Path::new(&name).file_name().and_then(|value| value.to_str()) != Some(name.as_str())
+        || !Path::new(&name)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("gguf"))
+    {
+        return Err("The local model filename is invalid.".to_string());
+    }
+    let path = model_files_directory(&app)?.join(&name);
+    let metadata = fs::symlink_metadata(&path)
+        .map_err(|error| format!("Could not inspect the local model file: {error}"))?;
+    if !metadata.file_type().is_file() {
+        return Err("The local model entry is not a regular file.".to_string());
+    }
+    let config_path = model_files_directory(&app)?.join(format!("{}.yaml", localai_model_name(&name)));
+    fs::remove_file(&path)
+        .map_err(|error| format!("Could not remove the local model file: {error}"))?;
+    if config_path.exists() {
+        fs::remove_file(&config_path)
+            .map_err(|error| format!("Could not remove the LocalAI model configuration: {error}"))?;
+    }
+    Ok(())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(Mutex::new(System::new_all()))
@@ -742,7 +973,11 @@ pub fn run() {
             request_graceful_app_close,
             store_ai_api_key,
             read_ai_api_key,
-            delete_ai_api_key
+            delete_ai_api_key,
+            list_local_model_files,
+            get_local_model_directory,
+            import_local_model_file,
+            delete_local_model_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running TROJAN desktop application");

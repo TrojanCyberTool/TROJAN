@@ -1,13 +1,14 @@
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import {
   Activity, AppWindow, Bell, ChevronDown, ChevronRight, CircleGauge, Fingerprint, FolderGit2, LayoutDashboard, Menu, Network,
-  Pin, Radio, Search, Settings, ShieldCheck, Terminal, X,
+  Pin, Radio, Search, Settings, ShieldCheck, SlidersHorizontal, Terminal, X,
   type LucideIcon,
 } from 'lucide-react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { isNativeDesktop, readLocalSystemHealth, type LocalMonitorState } from './core/monitoring'
 import { listSavedProjects, type SavedProject } from './core/desktopModules'
 import { applyTheme, loadTheme, themePresets, type TrojanTheme } from './core/theme'
+import { checkForAvailableUpdate, type AvailableUpdate } from './core/updates'
 import AIWorkbenchPage from './AIWorkbenchPage'
 import JSONStudioPage from './JSONStudioPage'
 import ModulesPage from './ModulesPage'
@@ -96,6 +97,18 @@ function formatMemory(bytes: number): string {
   return `${(bytes / (1024 ** 3)).toFixed(1)} GB`
 }
 
+function loadPinnedPages(): Page[] {
+  const defaultPages: Page[] = ['Terminal', 'UnfilteredAI', 'My Modules', 'Projects', 'Taskbar', 'Settings']
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem('trojan.pinned-navigation') ?? 'null')
+    if (!Array.isArray(stored)) return defaultPages
+    return [...new Set(stored.filter((page): page is Page =>
+      typeof page === 'string' && pages.some(item => item.label === page)))]
+  } catch {
+    return defaultPages
+  }
+}
+
 function Stallion({ small = false }: { small?: boolean }) {
   return <img className={small ? 'stallion small' : 'stallion'} src="/assets/trojan-logo.png" alt="TROJAN stallion"/>
 }
@@ -115,12 +128,12 @@ function App() {
     }
   })
   const [pinnedPages, setPinnedPages] = useState<Page[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem('trojan.pinned-navigation') ?? '[]') as Page[]
-    } catch {
-      return ['Terminal', 'UnfilteredAI', 'My Modules']
-    }
+    return loadPinnedPages()
   })
+  const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null)
+  const [updateCheckStatus, setUpdateCheckStatus] = useState<'checking' | 'offline' | 'current' | 'error'>(
+    () => navigator.onLine ? 'checking' : 'offline',
+  )
   const [showSplash, setShowSplash] = useState(true)
   const [monitor, setMonitor] = useState<LocalMonitorState>(() => ({
     status: isNativeDesktop() ? 'checking' : 'browser',
@@ -194,6 +207,41 @@ function App() {
   useEffect(() => {
     localStorage.setItem('trojan.pinned-navigation', JSON.stringify(pinnedPages))
   }, [pinnedPages])
+  useEffect(() => {
+    let active = true
+    const checkUpdates = async () => {
+      if (!navigator.onLine) {
+        setUpdateCheckStatus('offline')
+        return
+      }
+      setUpdateCheckStatus('checking')
+      try {
+        const update = await checkForAvailableUpdate()
+        if (!active) return
+        if (update && localStorage.getItem('trojan.dismissed-update') !== update.version) {
+          setAvailableUpdate(update)
+        } else {
+          setAvailableUpdate(null)
+        }
+        setUpdateCheckStatus('current')
+      } catch (error) {
+        console.warn('Could not check for TROJAN updates.', error)
+        if (active) setUpdateCheckStatus(navigator.onLine ? 'error' : 'offline')
+      }
+    }
+    const handleOnline = () => void checkUpdates()
+    const handleOffline = () => setUpdateCheckStatus('offline')
+    void checkUpdates()
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    const interval = window.setInterval(() => void checkUpdates(), 60 * 60 * 1000)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [])
   const navigate = (next: Page) => {
     if (next === 'Global Search') {
       setSearchOpen(true)
@@ -221,7 +269,7 @@ function App() {
   const togglePinned = (target: Page) => {
     setPinnedPages(current => current.includes(target)
       ? current.filter(item => item !== target)
-      : [...current, target].slice(-8))
+      : [...current, target])
   }
   const visiblePinned = pinnedPages
     .map(label => navigationSections.flatMap(section => section.items).find(item => item.label === label))
@@ -260,10 +308,23 @@ function App() {
       <button className="global-search" onClick={() => setSearchOpen(true)}><Search /><span>Search anything...</span><kbd>Ctrl + K</kbd></button>
       <div className={`top-status ${monitor.status}`}><ShieldCheck /><div><b>Local system monitor</b><span><i />{monitor.status === 'active' ? ' Live • read-only' : monitor.status === 'unavailable' ? ' Monitor unavailable' : monitor.status === 'checking' ? ' Connecting to monitor' : ' Desktop app required'}</span></div></div>
       <div className="notification-wrap"><button className="icon-button" aria-label="Notifications" onClick={() => setNoticeOpen(!noticeOpen)}><Bell /></button>
-        {noticeOpen && <div className="notification-menu"><b>Local app</b><p>System readings, module results, chats, and projects stay in this user profile unless you choose to share them.</p></div>}
+        {noticeOpen && <div className="notification-menu"><b>Local app</b><p>System readings, module results, chats, and projects stay in this user profile unless you choose to share them.</p><p className="update-check-status">Update check: {updateCheckStatus === 'checking' ? 'Checking GitHub…' : updateCheckStatus === 'offline' ? 'Waiting for an internet connection' : updateCheckStatus === 'error' ? 'Could not check; will retry later' : availableUpdate ? 'Update available' : 'Up to date'}</p></div>}
       </div>
     </header><section className="content">
-      {page === 'Overview' ? <Overview monitor={monitor} onNavigate={navigate} /> :
+      {availableUpdate && <aside className="update-notice" role="status">
+        <div><b>TROJAN {availableUpdate.version} is available</b><span>Download the latest release when you’re ready. TROJAN will not install it automatically.</span></div>
+        <a className="primary" href={availableUpdate.url} target="_blank" rel="noreferrer">Download update</a>
+        <button className="update-dismiss" aria-label="Dismiss update notice" onClick={() => {
+          localStorage.setItem('trojan.dismissed-update', availableUpdate.version)
+          setAvailableUpdate(null)
+        }}><X/></button>
+      </aside>}
+      {page === 'Overview' ? <Overview
+        monitor={monitor}
+        onNavigate={navigate}
+        pinnedPages={pinnedPages}
+        onTogglePinned={togglePinned}
+      /> :
         <StandardPage page={page} monitor={monitor} theme={theme} onThemeChange={setTheme} />}
     </section></main>
     {searchOpen && <SearchDialog onClose={() => setSearchOpen(false)} onNavigate={(target) => { navigate(target); setSearchOpen(false) }} inputRef={searchRef} />}
@@ -295,25 +356,28 @@ function ManeParticles({ className = '' }: { className?: string }) {
   </span>
 }
 
-function Overview({ monitor, onNavigate }: { monitor: LocalMonitorState; onNavigate: (page: Page) => void }) {
+function Overview({ monitor, onNavigate, pinnedPages, onTogglePinned }: {
+  monitor: LocalMonitorState
+  onNavigate: (page: Page) => void
+  pinnedPages: Page[]
+  onTogglePinned: (page: Page) => void
+}) {
   const [projects, setProjects] = useState<SavedProject[]>([])
+  const [projectError, setProjectError] = useState('')
   const [now] = useState(() => new Date())
-  const [recentTools] = useState<Page[]>(() => {
-    try {
-      return (JSON.parse(localStorage.getItem('trojan.recent-tools') ?? '[]') as Page[]).slice(0, 5)
-    } catch {
-      return []
-    }
-  })
+  const [quickAccessEditorOpen, setQuickAccessEditorOpen] = useState(false)
   useEffect(() => {
     if (!isNativeDesktop()) {
       return
     }
     void listSavedProjects()
-      .then(setProjects)
+      .then(items => {
+        setProjects(items)
+        setProjectError('')
+      })
       .catch(error => {
         console.error('Could not load saved TROJAN projects.', error)
-        setProjects([])
+        setProjectError(error instanceof Error ? error.message : String(error))
       })
   }, [])
   const live = monitor.status === 'active' ? monitor.health : null
@@ -326,6 +390,20 @@ function Overview({ monitor, onNavigate }: { monitor: LocalMonitorState; onNavig
     ? 'Launch the TROJAN desktop app to read this computer’s performance.'
     : monitor.error ?? 'Waiting for the first native system-health sample.'
   const currentValue = (value: string) => live ? value : monitor.status === 'checking' ? 'Waiting' : 'Unavailable'
+  const pinnedItems = pinnedPages
+    .map(label => pages.find(item => item.label === label))
+    .filter((item): item is { label: Page; icon: LucideIcon; status?: 'available' | 'unavailable' } => Boolean(item))
+  const recentTools = (() => {
+    try {
+      const recent: unknown = JSON.parse(localStorage.getItem('trojan.recent-tools') ?? '[]')
+      return Array.isArray(recent)
+        ? recent.filter((item): item is Page => typeof item === 'string' && pages.some(page => page.label === item)).slice(0, 3)
+        : []
+    } catch {
+      return []
+    }
+  })()
+  const totalProjectFiles = projects.reduce((total, project) => total + project.fileCount, 0)
   return <>
     <div className="welcome">
       <div className="hero-stallion" aria-hidden="true">
@@ -337,26 +415,30 @@ function Overview({ monitor, onNavigate }: { monitor: LocalMonitorState; onNavig
     </div>
     <div className="dashboard-top-grid">
       <article className="panel quick-access-panel">
-        <PanelTitle title="Quick access" eyebrow="PINNED WORKSPACES"/>
+        <PanelTitle title="Quick access" eyebrow="YOUR TOOLS">
+          <button className="quick-access-edit" type="button" aria-expanded={quickAccessEditorOpen} onClick={() => setQuickAccessEditorOpen(current => !current)}>
+            <SlidersHorizontal/>{quickAccessEditorOpen ? 'Done' : 'Edit tools'}
+          </button>
+        </PanelTitle>
+        {quickAccessEditorOpen && <div className="quick-access-editor" aria-label="Choose Quick Access tools">
+          {pages.map(({ label, icon: Icon }) => <label key={label}>
+            <input type="checkbox" checked={pinnedPages.includes(label)} onChange={() => onTogglePinned(label)}/>
+            <Icon/><span>{label}</span>
+          </label>)}
+        </div>}
         <div className="quick-access-grid">
-          {([
-            ['Terminal', Terminal],
-            ['UnfilteredAI', Fingerprint],
-            ['My Modules', FolderGit2],
-            ['Projects', FolderGit2],
-            ['Taskbar', AppWindow],
-            ['Settings', Settings],
-          ] as [Page, LucideIcon][]).map(([label, Icon]) =>
+          {pinnedItems.map(({ label, icon: Icon }) =>
             <button key={label} className="quick-access-item" onClick={() => onNavigate(label)}><Icon/><span>{label}</span></button>)}
+          {pinnedItems.length === 0 && <p className="quick-access-empty">No tools selected. Choose “Edit tools” to add your favorites.</p>}
         </div>
       </article>
       <article className="panel workspace-overview-panel">
-        <PanelTitle title="Workspace overview" eyebrow="LOCAL ACTIVITY"/>
+        <PanelTitle title="Workspace overview" eyebrow="LIVE WORKSPACE SNAPSHOT"/>
         <div className="workspace-overview">
-          <div><span>Recently opened</span>{recentTools.length > 0 ? recentTools.slice(0, 3).map(label =>
-            <button key={label} onClick={() => onNavigate(label)}>{label}<ChevronRight/></button>) : <small>No recent tools</small>}</div>
-          <div><span>Saved projects</span>{projects.length > 0 ? projects.slice(0, 3).map(project =>
-            <button key={project.id} onClick={() => onNavigate('Projects')}>{project.name}<small>{project.fileCount} files</small></button>) : <small>{isNativeDesktop() ? 'No saved projects' : 'Desktop app required'}</small>}</div>
+          <div className="workspace-summary-card"><span>LOCAL MONITOR</span><b className={`workspace-summary-value ${monitor.status}`}>{monitor.status === 'active' ? 'Active' : monitor.status === 'unavailable' ? 'Unavailable' : monitor.status === 'checking' ? 'Connecting' : 'Desktop only'}</b><small>{live ? `Last sample ${new Date(live.sampledAtUnixMs).toLocaleTimeString()}` : 'Read-only desktop telemetry'}</small></div>
+          <div className="workspace-summary-card"><span>MEMORY AVAILABLE</span><b className="workspace-summary-value">{live ? formatMemory(Math.max(0, live.memoryTotalBytes - live.memoryUsedBytes)) : '—'}</b><small>{live ? `${Math.round((live.memoryTotalBytes - live.memoryUsedBytes) / live.memoryTotalBytes * 100)}% of system memory` : 'Available when desktop monitor connects'}</small></div>
+          <div className="workspace-summary-card"><span>SAVED PROJECTS</span><b className="workspace-summary-value">{projectError ? 'Unavailable' : isNativeDesktop() ? projects.length.toLocaleString() : 'Desktop only'}</b><small>{projectError ? 'Could not load local project details' : `${totalProjectFiles.toLocaleString()} saved file${totalProjectFiles === 1 ? '' : 's'}`}</small></div>
+          <div className="workspace-summary-card"><span>RECENT TOOLS</span><b className="workspace-summary-value">{recentTools.length ? recentTools[0] : 'No recent tools'}</b><small>{recentTools.slice(1).join(' • ') || `${pinnedItems.length} quick-access tool${pinnedItems.length === 1 ? '' : 's'} pinned`}</small></div>
         </div>
       </article>
     </div>

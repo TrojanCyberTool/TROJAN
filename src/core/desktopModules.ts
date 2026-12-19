@@ -39,6 +39,12 @@ export type ScriptModule = {
   updatedAtUnixMs: number
 }
 
+export type LocalModelFile = {
+  name: string
+  sizeBytes: number
+  runtimeModelName: string
+}
+
 export type CommandResult = {
   stdout: string
   stderr: string
@@ -103,6 +109,16 @@ function isCommandResult(value: unknown): value is CommandResult {
     && typeof value.outputTruncated === 'boolean'
 }
 
+function isLocalModelFile(value: unknown): value is LocalModelFile {
+  return isRecord(value)
+    && typeof value.name === 'string'
+    && value.name.toLowerCase().endsWith('.gguf')
+    && typeof value.sizeBytes === 'number'
+    && Number.isFinite(value.sizeBytes)
+    && value.sizeBytes > 0
+    && typeof value.runtimeModelName === 'string'
+}
+
 export async function readLocalProcesses(): Promise<LocalProcess[]> {
   const result: unknown = await invoke('get_local_processes')
   if (!Array.isArray(result) || !result.every(isLocalProcess)) {
@@ -125,6 +141,35 @@ export async function listSavedProjects(): Promise<SavedProject[]> {
     throw new Error('The project service returned invalid project metadata.')
   }
   return result
+}
+
+export async function listLocalModelFiles(): Promise<LocalModelFile[]> {
+  const result: unknown = await invoke('list_local_model_files')
+  if (!Array.isArray(result) || !result.every(isLocalModelFile)) {
+    throw new Error('The local model library returned invalid file metadata.')
+  }
+  return result
+}
+
+export async function getLocalModelDirectory(): Promise<string> {
+  const result: unknown = await invoke('get_local_model_directory')
+  if (typeof result !== 'string' || !result.trim()) {
+    throw new Error('The local model library returned an invalid directory path.')
+  }
+  return result
+}
+
+export async function importLocalModelFile(): Promise<LocalModelFile | null> {
+  const result: unknown = await invoke('import_local_model_file')
+  if (result === null) return null
+  if (!isLocalModelFile(result)) {
+    throw new Error('The local model library returned invalid imported-file metadata.')
+  }
+  return result
+}
+
+export async function deleteLocalModelFile(name: string): Promise<void> {
+  await invoke('delete_local_model_file', { name })
 }
 
 export async function saveGeneratedProject(

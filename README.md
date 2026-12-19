@@ -28,11 +28,13 @@ TROJAN is a Windows desktop workspace for local system monitoring, practical dev
 UnfilteredAI supports:
 
 - **Ollama** — connect to a loopback Ollama service, list installed models, download models through Ollama, and chat locally.
+- **LocalAI model library** — import `.gguf` files from disk into TROJAN's local model folder, view their size and LocalAI model name, and remove imported copies. TROJAN writes a LocalAI model configuration beside each file; LocalAI or another compatible runner is still required to load and run the model.
+- **LocalAI connection** — connect to an OpenAI-compatible LocalAI server on loopback HTTP and chat with its available models. TROJAN does not download model weights for you; import a model file first, then configure LocalAI to use the displayed TROJAN model directory.
 - **OpenAI-compatible APIs** — configure an HTTPS API endpoint and browse its available models. HTTP is accepted only for loopback endpoints.
 - **Project drafts** — ask a model to create a project draft, inspect every file, and explicitly approve saving it. TROJAN does not run generated projects.
 - **Local chat history** — search, export, copy, and remove conversations.
 
-Ollama is optional and installed separately. API keys are stored in Windows Credential Manager rather than browser storage. Prompts are sent only to the selected Ollama service or API endpoint. Chat history and provider settings are stored unencrypted in the current TROJAN profile.
+Ollama and LocalAI are optional and installed separately. API keys are stored in Windows Credential Manager rather than browser storage. Prompts are sent only to the selected local service or API endpoint. Chat history and provider settings are stored unencrypted in the current TROJAN profile. TROJAN checks GitHub Releases when online and periodically afterward; it offers a Windows installer download but never installs updates automatically.
 
 ### Appearance and navigation
 
