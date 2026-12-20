@@ -16,7 +16,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function parseVersion(value: string): number[] | null {
-  const match = /^v?(\d+)\.(\d+)(?:\.(\d+))?$/.exec(value.trim())
+  const match = /^(?:beta[-.]?)?v?(\d+)\.(\d+)(?:\.(\d+))?$/i.exec(value.trim())
   if (!match) return null
   return [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)]
 }

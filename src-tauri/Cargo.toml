@@ -1,6 +1,6 @@
 [package]
 name = "trojan"
-version = "0.1.0"
+version = "0.1.1"
 description = "TROJAN local system monitor"
 authors = ["Sultans-projects"]
 edition = "2021"
