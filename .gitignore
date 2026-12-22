@@ -13,6 +13,22 @@ dist-ssr
 *.local
 src-tauri/target/
 
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.key
+.tauri/
+
+# Test and compiler output
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
