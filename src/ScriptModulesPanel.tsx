@@ -10,14 +10,9 @@ import {
   type ScriptModuleLanguage,
 } from './core/desktopModules'
 import { isNativeDesktop } from './core/monitoring'
+import { runJavaScriptInWorker } from './core/javascriptWorker'
 
 const maxScriptBytes = 128 * 1024
-const maxJavaScriptRunMs = 10_000
-const maxScriptOutputCharacters = 256 * 1024
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
 
 function formatExecutionResult(result: CommandResult): string {
   const sections = [
@@ -28,69 +23,6 @@ function formatExecutionResult(result: CommandResult): string {
     result.outputTruncated && 'Output was truncated at 256 KiB.',
   ].filter(Boolean)
   return sections.join('\n\n') || 'The script completed with no output.'
-}
-
-function runJavaScriptInWorker(source: string): Promise<string> {
-  const workerSource = `
-const report = self.postMessage.bind(self);
-const lines = [];
-const limit = ${maxScriptOutputCharacters};
-const render = value => {
-  if (typeof value === 'string') return value;
-  try { return JSON.stringify(value) ?? String(value); }
-  catch { return String(value); }
-};
-let outputLength = 0;
-const write = (...values) => {
-  if (outputLength >= limit) return;
-  const line = values.map(render).join(' ');
-  const retained = line.slice(0, limit - outputLength);
-  lines.push(retained);
-  outputLength += retained.length + 1;
-};
-self.fetch = undefined;
-self.XMLHttpRequest = undefined;
-self.WebSocket = undefined;
-self.EventSource = undefined;
-self.importScripts = undefined;
-self.console = Object.freeze({ log: write, info: write, warn: write, error: write });
-const runUserCode = async () => {
-${source}
-};
-runUserCode().then(
-  () => report({ type: 'result', ok: true, output: lines.join('\\n').slice(0, limit) }),
-  error => report({ type: 'result', ok: false, error: String(error && error.stack || error) }),
-);
-`
-  const url = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }))
-  const worker = new Worker(url)
-
-  return new Promise((resolve, reject) => {
-    const timer = window.setTimeout(() => {
-      worker.terminate()
-      URL.revokeObjectURL(url)
-      reject(new Error('JavaScript module stopped after the 10-second execution limit.'))
-    }, maxJavaScriptRunMs)
-
-    worker.onmessage = (event: MessageEvent<unknown>) => {
-      if (!isRecord(event.data) || event.data.type !== 'result') return
-      window.clearTimeout(timer)
-      worker.terminate()
-      URL.revokeObjectURL(url)
-      if (event.data.ok === true && typeof event.data.output === 'string') {
-        resolve(event.data.output.slice(0, maxScriptOutputCharacters) || 'The script completed with no output.')
-      } else {
-        reject(new Error(typeof event.data.error === 'string' ? event.data.error : 'JavaScript module failed.'))
-      }
-    }
-
-    worker.onerror = event => {
-      window.clearTimeout(timer)
-      worker.terminate()
-      URL.revokeObjectURL(url)
-      reject(new Error(event.message || 'The JavaScript module could not be run.'))
-    }
-  })
 }
 
 export default function ScriptModulesPanel() {

@@ -53,6 +53,52 @@ export type CommandResult = {
   outputTruncated: boolean
 }
 
+export type GitChangedFile = {
+  path: string
+  status: string
+}
+
+export type GitCommit = {
+  hash: string
+  shortHash: string
+  subject: string
+  author: string
+  committedAt: string
+}
+
+export type GitRepositorySnapshot = {
+  root: string
+  branch: string
+  ahead: number
+  behind: number
+  files: GitChangedFile[]
+  commits: GitCommit[]
+}
+
+export type DatabaseEngine = 'postgres' | 'mysql'
+
+export type DatabaseTable = {
+  schema: string
+  name: string
+}
+
+export type DatabaseQueryResult = {
+  columns: string[]
+  rows: string[][]
+  truncated: boolean
+}
+
+export type KaliEnvironment = {
+  wslAvailable: boolean
+  distributions: string[]
+  kaliDistribution: string | null
+}
+
+export type TorBrowserStatus = {
+  installed: boolean
+  executable: string | null
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
@@ -117,6 +163,133 @@ function isLocalModelFile(value: unknown): value is LocalModelFile {
     && Number.isFinite(value.sizeBytes)
     && value.sizeBytes > 0
     && typeof value.runtimeModelName === 'string'
+}
+
+function isGitRepositorySnapshot(value: unknown): value is GitRepositorySnapshot {
+  return isRecord(value)
+    && typeof value.root === 'string'
+    && typeof value.branch === 'string'
+    && typeof value.ahead === 'number'
+    && Number.isInteger(value.ahead)
+    && value.ahead >= 0
+    && typeof value.behind === 'number'
+    && Number.isInteger(value.behind)
+    && value.behind >= 0
+    && Array.isArray(value.files)
+    && value.files.every(file => isRecord(file)
+      && typeof file.path === 'string'
+      && typeof file.status === 'string')
+    && Array.isArray(value.commits)
+    && value.commits.every(commit => isRecord(commit)
+      && typeof commit.hash === 'string'
+      && typeof commit.shortHash === 'string'
+      && typeof commit.subject === 'string'
+      && typeof commit.author === 'string'
+      && typeof commit.committedAt === 'string')
+}
+
+function isDatabaseTable(value: unknown): value is DatabaseTable {
+  return isRecord(value)
+    && typeof value.schema === 'string'
+    && typeof value.name === 'string'
+}
+
+function isDatabaseQueryResult(value: unknown): value is DatabaseQueryResult {
+  return isRecord(value)
+    && Array.isArray(value.columns)
+    && value.columns.every(column => typeof column === 'string')
+    && Array.isArray(value.rows)
+    && value.rows.every(row => Array.isArray(row) && row.every(cell => typeof cell === 'string'))
+    && typeof value.truncated === 'boolean'
+}
+
+function isKaliEnvironment(value: unknown): value is KaliEnvironment {
+  return isRecord(value)
+    && typeof value.wslAvailable === 'boolean'
+    && Array.isArray(value.distributions)
+    && value.distributions.every(distribution => typeof distribution === 'string')
+    && (typeof value.kaliDistribution === 'string' || value.kaliDistribution === null)
+}
+
+function isTorBrowserStatus(value: unknown): value is TorBrowserStatus {
+  return isRecord(value)
+    && typeof value.installed === 'boolean'
+    && (typeof value.executable === 'string' || value.executable === null)
+}
+
+export async function connectDatabase(
+  engine: DatabaseEngine,
+  connectionString: string,
+): Promise<DatabaseTable[]> {
+  const result: unknown = await invoke('connect_database', { engine, connectionString })
+  if (!Array.isArray(result) || !result.every(isDatabaseTable)) {
+    throw new Error('Database Studio received invalid table information.')
+  }
+  return result
+}
+
+export async function executeDatabaseQuery(
+  engine: DatabaseEngine,
+  connectionString: string,
+  query: string,
+): Promise<DatabaseQueryResult> {
+  const result: unknown = await invoke('execute_database_query', { engine, connectionString, query })
+  if (!isDatabaseQueryResult(result)) {
+    throw new Error('Database Studio received an invalid query result.')
+  }
+  return result
+}
+
+export async function getKaliEnvironment(): Promise<KaliEnvironment> {
+  const result: unknown = await invoke('get_kali_environment')
+  if (!isKaliEnvironment(result)) {
+    throw new Error('The Kali integration returned invalid WSL status.')
+  }
+  return result
+}
+
+export async function launchKaliEnvironment(distributionName: string): Promise<void> {
+  await invoke('launch_kali_environment', { distributionName })
+}
+
+export async function getTorBrowserStatus(): Promise<TorBrowserStatus> {
+  const result: unknown = await invoke('get_tor_browser_status')
+  if (!isTorBrowserStatus(result)) {
+    throw new Error('The Tor Browser integration returned invalid status.')
+  }
+  return result
+}
+
+export async function launchTorBrowser(): Promise<void> {
+  await invoke('launch_tor_browser')
+}
+
+export async function inspectGitRepository(path: string): Promise<GitRepositorySnapshot> {
+  const result: unknown = await invoke('inspect_git_repository', { path })
+  if (!isGitRepositorySnapshot(result)) {
+    throw new Error('Git Studio received invalid repository information.')
+  }
+  return result
+}
+
+export async function readGitFileDiff(path: string, filePath: string): Promise<string> {
+  const result: unknown = await invoke('read_git_file_diff', { path, filePath })
+  if (typeof result !== 'string') {
+    throw new Error('Git Studio received an invalid diff.')
+  }
+  return result
+}
+
+export async function stageGitFiles(path: string, files: string[]): Promise<void> {
+  await invoke('stage_git_files', { path, files })
+}
+
+export async function commitGitChanges(path: string, message: string): Promise<void> {
+  await invoke('commit_git_changes', { path, message })
+}
+
+export async function pushGitChanges(path: string): Promise<void> {
+  await invoke('push_git_changes', { path })
 }
 
 export async function readLocalProcesses(): Promise<LocalProcess[]> {

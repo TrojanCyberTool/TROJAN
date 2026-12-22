@@ -69,6 +69,14 @@ type ConversationLoad = {
   error: string | null
 }
 
+const ollamaModelCatalog = [
+  { name: 'Llama 3.2 · 3B', tag: 'llama3.2:3b', category: 'General', description: 'Compact general-purpose chat model for everyday local use.' },
+  { name: 'Qwen 3 · 8B', tag: 'qwen3:8b', category: 'General', description: 'A versatile model with chat and reasoning capabilities.' },
+  { name: 'Gemma 3 · 4B', tag: 'gemma3:4b', category: 'General', description: 'Lightweight multimodal-capable model family; Ollama support varies by tag.' },
+  { name: 'Qwen 2.5 Coder · 7B', tag: 'qwen2.5-coder:7b', category: 'Coding', description: 'Code-focused model for programming questions and drafts.' },
+  { name: 'DeepSeek R1 · 8B', tag: 'deepseek-r1:8b', category: 'Reasoning', description: 'Reasoning-oriented model; responses may take longer to generate.' },
+]
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
@@ -229,6 +237,7 @@ export default function AIWorkbenchPage() {
   const [pullProgress, setPullProgress] = useState('')
   const [pullError, setPullError] = useState('')
   const [pullingModel, setPullingModel] = useState(false)
+  const [modelCatalogSearch, setModelCatalogSearch] = useState('')
   const [prompt, setPrompt] = useState('')
   const [projectMode, setProjectMode] = useState(false)
   const [sending, setSending] = useState(false)
@@ -240,6 +249,11 @@ export default function AIWorkbenchPage() {
   const activeConversation = conversations.find(item => item.id === selectedConversationId) ?? null
   const selectedConnection = connections.find(item => item.id === selectedConnectionId) ?? null
   const availableModels = selectedConnection ? modelsByConnection[selectedConnection.id] ?? [] : []
+  const filteredOllamaCatalog = ollamaModelCatalog.filter(model =>
+    `${model.name} ${model.tag} ${model.category} ${model.description}`
+      .toLowerCase()
+      .includes(modelCatalogSearch.trim().toLowerCase()),
+  )
   const selectedModel = selectedConnection
     ? selectedModelByConnection[selectedConnection.id] ?? availableModels[0]?.name ?? ''
     : ''
@@ -456,15 +470,14 @@ export default function AIWorkbenchPage() {
     if (selectedConnectionId === connection.id) setSelectedConnectionId(next[0]?.id ?? '')
   }
 
-  const downloadOllamaModel = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (!selectedConnection || selectedConnection.provider !== 'ollama' || pullingModel) return
+  const downloadOllamaModel = async (modelName: string) => {
+    if (!selectedConnection || selectedConnection.provider !== 'ollama' || pullingModel || !modelName.trim()) return
     setPullError('')
     setPullProgress('Starting model download…')
     setPullingModel(true)
     try {
-      await pullOllamaModel(selectedConnection, pullModelName, setPullProgress)
-      setConnectionNotice(`${pullModelName.trim()} is ready.`)
+      await pullOllamaModel(selectedConnection, modelName, setPullProgress)
+      setConnectionNotice(`${modelName.trim()} is ready.`)
       setPullModelName('')
       await checkConnection(selectedConnection)
     } catch (error) {
@@ -474,6 +487,11 @@ export default function AIWorkbenchPage() {
       setPullingModel(false)
       setPullProgress('')
     }
+  }
+
+  const submitModelTag = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    void downloadOllamaModel(pullModelName)
   }
 
   const createChat = () => {
@@ -629,7 +647,7 @@ export default function AIWorkbenchPage() {
         <button className="primary" onClick={createChat}><Plus/>New chat</button>
       </div>
     </div>
-    <p className="workbench-privacy-note">Chats and provider settings are saved in this TROJAN profile. Imported GGUF files stay on this computer; configure LocalAI to use TROJAN’s model folder before chatting with them. Prompts go only to your selected local service or API. External API keys are stored in Windows Credential Manager.</p>
+    <p className="workbench-privacy-note">Chats and provider settings are saved in this TROJAN profile. Ollama downloads models to the configured Ollama service; imported GGUF files stay on this computer and require LocalAI setup before use. Prompts go only to your selected local service or API. External API keys are stored in Windows Credential Manager.</p>
     {(conversationStorageError || connectionStorageError || projectError) && <p className="workbench-error" role="alert">{conversationStorageError ?? connectionStorageError ?? projectError}</p>}
     {connectionNotice && <p className="workbench-notice" role="status">{connectionNotice}</p>}
     <div className="workbench-layout">
@@ -681,9 +699,30 @@ export default function AIWorkbenchPage() {
             <button className="workbench-delete-chat" title={`Remove ${connection.name}`} aria-label={`Remove ${connection.name}`} onClick={() => void removeConnection(connection)}><Trash2/></button>
           </div>
         })}</div>
-        {selectedConnection?.provider === 'ollama' && <form className="workbench-add-connection workbench-model-download" onSubmit={event => void downloadOllamaModel(event)}>
-          <label>Download Ollama model<input maxLength={200} value={pullModelName} onChange={event => setPullModelName(event.target.value)} placeholder="e.g. llama3.2"/></label>
-          <button type="submit" className="secondary-button" disabled={pullingModel || !pullModelName.trim()}>{pullingModel ? 'Downloading…' : 'Download model'}</button>
+        {selectedConnection?.provider === 'ollama' && <section className="ollama-model-library">
+          <div className="workbench-sidebar-title"><span>MODEL LIBRARY</span></div>
+          <label className="ollama-model-search"><Search/><input aria-label="Search model library" value={modelCatalogSearch} onChange={event => setModelCatalogSearch(event.target.value)} placeholder="Search recommended models"/></label>
+          <p className="ollama-model-disclaimer">Downloads can be large and use your Ollama service’s disk space.</p>
+          <div className="ollama-model-catalog">
+            {filteredOllamaCatalog.map(model => {
+              const installed = availableModels.find(item => item.name === model.tag)
+              return <article className="ollama-catalog-card" key={model.tag}>
+                <div><b>{model.name}</b><span>{model.category} · <code>{model.tag}</code></span><p>{model.description}</p></div>
+                <button type="button" className={installed ? 'secondary-button' : 'primary'} disabled={pullingModel} onClick={() => {
+                  if (installed && selectedConnection) {
+                    setSelectedModelByConnection(current => ({ ...current, [selectedConnection.id]: installed.name }))
+                  } else {
+                    void downloadOllamaModel(model.tag)
+                  }
+                }}>{installed ? 'Use model' : pullingModel ? 'Downloading…' : 'Download'}</button>
+              </article>
+            })}
+            {filteredOllamaCatalog.length === 0 && <p className="workbench-sidebar-empty">No recommended models match that search.</p>}
+          </div>
+        </section>}
+        {selectedConnection?.provider === 'ollama' && <form className="workbench-add-connection workbench-model-download" onSubmit={submitModelTag}>
+          <label>Or enter an Ollama model tag<input maxLength={200} value={pullModelName} onChange={event => setPullModelName(event.target.value)} placeholder="e.g. llama3.2:3b"/></label>
+          <button type="submit" className="secondary-button" disabled={pullingModel || !pullModelName.trim()}>{pullingModel ? 'Downloading…' : 'Download custom tag'}</button>
           {pullProgress && <p className="module-privacy" role="status">{pullProgress}</p>}
           {pullError && <p className="workbench-error" role="alert">{pullError}</p>}
         </form>}

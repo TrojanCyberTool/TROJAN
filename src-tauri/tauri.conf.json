@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "TROJAN",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "identifier": "com.sultans.trojan",
   "build": {
     "beforeDevCommand": "npm run dev -- --host 127.0.0.1 --port 5176 --strictPort",
@@ -26,6 +26,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "icon": [
       "icons/32x32.png",
@@ -34,5 +35,16 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdBMkU3NUY4MDEwQzg2MjMKUldRamhnd0IrSFV1ZXA4YktyRmhsLzh1c1drUXE3aEYyS0VBSENHTU83YmRVRk1iTnFnSmVNN3IK",
+      "endpoints": [
+        "https://github.com/TrojanCyberTool/TROJAN/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

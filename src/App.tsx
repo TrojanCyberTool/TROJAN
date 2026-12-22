@@ -10,11 +10,17 @@ import { listSavedProjects, type SavedProject } from './core/desktopModules'
 import { applyTheme, loadTheme, themePresets, type TrojanTheme } from './core/theme'
 import { checkForAvailableUpdate, type AvailableUpdate } from './core/updates'
 import AIWorkbenchPage from './AIWorkbenchPage'
+import APIPlaygroundPage from './APIPlaygroundPage'
+import CodePlaygroundPage from './CodePlaygroundPage'
+import DatabaseStudioPage from './DatabaseStudioPage'
 import JSONStudioPage from './JSONStudioPage'
 import ModulesPage from './ModulesPage'
 import ProjectsPage from './ProjectsPage'
 import TaskbarPage from './TaskbarPage'
 import TerminalPage from './TerminalPage'
+import GitStudioPage from './GitStudioPage'
+import KaliToolsPage from './KaliToolsPage'
+import TorBrowserPage from './TorBrowserPage'
 import './App.css'
 
 type Page =
@@ -23,8 +29,8 @@ type Page =
   | 'Code Playground' | 'API Playground' | 'Database Studio' | 'Git Studio'
   | 'JSON Studio' | 'Regex Lab' | 'Encoder Lab' | 'Diff Viewer'
   | 'System Monitor' | 'Process Explorer' | 'Network Tools' | 'File Explorer'
-  | 'Digital Footprint' | 'Security Toolkit' | 'Port Inspector' | 'DNS Lookup'
-  | 'Kali Tools'
+  | 'Phishing Detector'
+  | 'Kali Tools' | 'Tor Browser'
   | 'My Modules' | 'Module Marketplace' | 'Module Builder'
   | 'Modules' | 'Projects' | 'Integrations' | 'Reports' | 'Activity Logs' | 'Settings'
 
@@ -41,10 +47,10 @@ const navigationSections: { title: string; items: { label: Page; icon: LucideIco
     { label: 'Knowledge Base', icon: FolderGit2, status: 'unavailable' },
   ] },
   { title: 'DEVELOPMENT', items: [
-    { label: 'Code Playground', icon: Terminal, status: 'unavailable' },
-    { label: 'API Playground', icon: Network, status: 'unavailable' },
-    { label: 'Database Studio', icon: CircleGauge, status: 'unavailable' },
-    { label: 'Git Studio', icon: FolderGit2, status: 'unavailable' },
+    { label: 'Code Playground', icon: Terminal },
+    { label: 'API Playground', icon: Network },
+    { label: 'Database Studio', icon: CircleGauge },
+    { label: 'Git Studio', icon: FolderGit2 },
   ] },
   { title: 'UTILITIES', items: [
     { label: 'JSON Studio', icon: FolderGit2 },
@@ -59,13 +65,13 @@ const navigationSections: { title: string; items: { label: Page; icon: LucideIco
     { label: 'File Explorer', icon: FolderGit2, status: 'unavailable' },
   ] },
   { title: 'NETWORK & SECURITY', items: [
-    { label: 'Digital Footprint', icon: Fingerprint, status: 'unavailable' },
-    { label: 'Security Toolkit', icon: ShieldCheck, status: 'unavailable' },
-    { label: 'Port Inspector', icon: Network, status: 'unavailable' },
-    { label: 'DNS Lookup', icon: Radio, status: 'unavailable' },
+    { label: 'Phishing Detector', icon: ShieldCheck, status: 'unavailable' },
   ] },
-  { title: 'KALI TOOLS • PLANNED', items: [
-    { label: 'Kali Tools', icon: Terminal, status: 'unavailable' },
+  { title: 'PRIVACY', items: [
+    { label: 'Tor Browser', icon: ShieldCheck },
+  ] },
+  { title: 'KALI TOOLS', items: [
+    { label: 'Kali Tools', icon: Terminal },
   ] },
   { title: 'EXTENSIONS', items: [
     { label: 'My Modules', icon: FolderGit2 },
@@ -131,10 +137,14 @@ function App() {
     return loadPinnedPages()
   })
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null)
+  const [updateInstalling, setUpdateInstalling] = useState(false)
+  const [updateProgress, setUpdateProgress] = useState('')
+  const [updateInstallError, setUpdateInstallError] = useState('')
   const [updateCheckStatus, setUpdateCheckStatus] = useState<'checking' | 'offline' | 'current' | 'error'>(
     () => navigator.onLine ? 'checking' : 'offline',
   )
   const [showSplash, setShowSplash] = useState(true)
+  const [chartStartedAtUnixMs] = useState(() => Date.now())
   const [monitor, setMonitor] = useState<LocalMonitorState>(() => ({
     status: isNativeDesktop() ? 'checking' : 'browser',
     health: null,
@@ -242,6 +252,22 @@ function App() {
       window.removeEventListener('offline', handleOffline)
     }
   }, [])
+  const installAvailableUpdate = async () => {
+    if (!availableUpdate || availableUpdate.kind !== 'signed' || updateInstalling) return
+    if (!window.confirm(`Install TROJAN ${availableUpdate.version} now? The verified update will restart TROJAN.`)) return
+    setUpdateInstalling(true)
+    setUpdateInstallError('')
+    setUpdateProgress('Preparing update…')
+    try {
+      await availableUpdate.installAndRelaunch(setUpdateProgress)
+    } catch (error) {
+      console.error('Could not install the signed TROJAN update.', error)
+      setUpdateInstallError(error instanceof Error ? error.message : String(error))
+      setUpdateProgress('')
+    } finally {
+      setUpdateInstalling(false)
+    }
+  }
   const navigate = (next: Page) => {
     if (next === 'Global Search') {
       setSearchOpen(true)
@@ -308,19 +334,26 @@ function App() {
       <button className="global-search" onClick={() => setSearchOpen(true)}><Search /><span>Search anything...</span><kbd>Ctrl + K</kbd></button>
       <div className={`top-status ${monitor.status}`}><ShieldCheck /><div><b>Local system monitor</b><span><i />{monitor.status === 'active' ? ' Live • read-only' : monitor.status === 'unavailable' ? ' Monitor unavailable' : monitor.status === 'checking' ? ' Connecting to monitor' : ' Desktop app required'}</span></div></div>
       <div className="notification-wrap"><button className="icon-button" aria-label="Notifications" onClick={() => setNoticeOpen(!noticeOpen)}><Bell /></button>
-        {noticeOpen && <div className="notification-menu"><b>Local app</b><p>System readings, module results, chats, and projects stay in this user profile unless you choose to share them.</p><p className="update-check-status">Update check: {updateCheckStatus === 'checking' ? 'Checking GitHub…' : updateCheckStatus === 'offline' ? 'Waiting for an internet connection' : updateCheckStatus === 'error' ? 'Could not check; will retry later' : availableUpdate ? 'Update available' : 'Up to date'}</p></div>}
+        {noticeOpen && <div className="notification-menu"><b>Local app</b><p>System readings, module results, chats, and projects stay in this user profile unless you choose to share them.</p><p className="update-check-status">Update check: {updateCheckStatus === 'checking' ? 'Checking for updates…' : updateCheckStatus === 'offline' ? 'Waiting for an internet connection' : updateCheckStatus === 'error' ? 'Could not check; will retry later' : availableUpdate ? 'Update available' : 'Up to date'}</p></div>}
       </div>
     </header><section className="content">
       {availableUpdate && <aside className="update-notice" role="status">
-        <div><b>TROJAN {availableUpdate.version} is available</b><span>Download the latest release when you’re ready. TROJAN will not install it automatically.</span></div>
-        <a className="primary" href={availableUpdate.url} target="_blank" rel="noreferrer">Download update</a>
-        <button className="update-dismiss" aria-label="Dismiss update notice" onClick={() => {
+        <div><b>TROJAN {availableUpdate.version} is available</b><span>{availableUpdate.kind === 'signed'
+          ? updateProgress || availableUpdate.notes || 'Install the signed update from here. TROJAN will restart when installation completes.'
+          : 'Download the latest installer from GitHub Releases and run it to update.'}</span>
+          {updateInstallError && <span className="update-install-error" role="alert">{updateInstallError}</span>}
+        </div>
+        {availableUpdate.kind === 'signed'
+          ? <button className="primary" type="button" disabled={updateInstalling} onClick={() => void installAvailableUpdate()}>{updateInstalling ? 'Updating…' : 'Update and restart'}</button>
+          : <a className="primary" href={availableUpdate.url} target="_blank" rel="noreferrer">Download installer</a>}
+        <button className="update-dismiss" aria-label="Dismiss update notice" disabled={updateInstalling} onClick={() => {
           localStorage.setItem('trojan.dismissed-update', availableUpdate.version)
           setAvailableUpdate(null)
         }}><X/></button>
       </aside>}
       {page === 'Overview' ? <Overview
         monitor={monitor}
+        chartStartedAtUnixMs={chartStartedAtUnixMs}
         onNavigate={navigate}
         pinnedPages={pinnedPages}
         onTogglePinned={togglePinned}
@@ -356,8 +389,13 @@ function ManeParticles({ className = '' }: { className?: string }) {
   </span>
 }
 
-function Overview({ monitor, onNavigate, pinnedPages, onTogglePinned }: {
+function formatHostName(hostName: string): string {
+  return hostName.trim().toLocaleLowerCase().replace(/(^|[-_.\s])([a-z])/g, (_, boundary: string, letter: string) => `${boundary}${letter.toLocaleUpperCase()}`)
+}
+
+function Overview({ monitor, chartStartedAtUnixMs, onNavigate, pinnedPages, onTogglePinned }: {
   monitor: LocalMonitorState
+  chartStartedAtUnixMs: number
   onNavigate: (page: Page) => void
   pinnedPages: Page[]
   onTogglePinned: (page: Page) => void
@@ -382,10 +420,14 @@ function Overview({ monitor, onNavigate, pinnedPages, onTogglePinned }: {
   }, [])
   const live = monitor.status === 'active' ? monitor.health : null
   const chartData = monitor.history.map(sample => ({
-    time: new Date(sample.sampledAtUnixMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    sampledAtUnixMs: sample.sampledAtUnixMs,
     cpu: sample.cpuUsagePercent,
-    memory: sample.memoryUsedBytes / sample.memoryTotalBytes * 100,
+    storage: sample.diskTotalBytes > 0 ? sample.diskUsedBytes / sample.diskTotalBytes * 100 : 0,
   }))
+  const latestSampleAt = monitor.history[monitor.history.length - 1]?.sampledAtUnixMs ?? chartStartedAtUnixMs
+  if (chartData.length > 0 && latestSampleAt - chartStartedAtUnixMs <= 120_000) {
+    chartData.unshift({ sampledAtUnixMs: chartStartedAtUnixMs, cpu: 0, storage: 0 })
+  }
   const unavailable = monitor.status === 'browser'
     ? 'Launch the TROJAN desktop app to read this computer’s performance.'
     : monitor.error ?? 'Waiting for the first native system-health sample.'
@@ -411,7 +453,7 @@ function Overview({ monitor, onNavigate, pinnedPages, onTogglePinned }: {
         <img className="hero-horse-base horse-fallback" src="/assets/trojan-silhouette.png" alt=""/>
         <img className="hero-horse-mane horse-fallback" src="/assets/trojan-mane.png" alt=""/>
       </div>
-      <div className="welcome-copy"><p>{live ? 'LIVE SYSTEM PERFORMANCE' : monitor.status === 'unavailable' ? 'LOCAL MONITOR UNAVAILABLE' : monitor.status === 'browser' ? 'DESKTOP MONITOR REQUIRED' : 'CONNECTING TO LOCAL MONITOR'}</p><h1>Good {now.getHours() < 12 ? 'morning' : now.getHours() < 18 ? 'afternoon' : 'evening'}, Operator</h1><span>{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })} • {live ? `Monitoring ${live.hostName}` : 'Local workspace ready'}</span></div>
+      <div className="welcome-copy"><p>{live ? 'LIVE SYSTEM PERFORMANCE' : monitor.status === 'unavailable' ? 'LOCAL MONITOR UNAVAILABLE' : monitor.status === 'browser' ? 'DESKTOP MONITOR REQUIRED' : 'CONNECTING TO LOCAL MONITOR'}</p><h1>Good {now.getHours() < 12 ? 'morning' : now.getHours() < 18 ? 'afternoon' : 'evening'}{live?.hostName.trim() ? `, ${formatHostName(live.hostName)}` : ''}</h1><span>{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })} • {live ? `Monitoring ${live.hostName}` : 'Local workspace ready'}</span></div>
     </div>
     <div className="dashboard-top-grid">
       <article className="panel quick-access-panel">
@@ -449,9 +491,9 @@ function Overview({ monitor, onNavigate, pinnedPages, onTogglePinned }: {
       <Metric label="System Uptime" value={currentValue(live ? formatUptime(live.uptimeSeconds) : '')} trend={live ? 'Since boot' : 'No live sample'} good={!!live} icon={<Radio/>}/>
     </div>
     <div className="overview-grid">
-      <article className="panel chart-panel"><PanelTitle title="CPU & Memory" eyebrow={live ? 'Live readings • 2 second refresh' : 'Live history unavailable'}><span className={live ? 'live-range' : 'monitor-state-label'}>{live ? 'LIVE' : 'WAITING'}</span></PanelTitle>
-        <div className="chart-wrap">{live && chartData.length > 0 ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData} margin={{top:12,right:8,left:-20,bottom:0}}><defs><linearGradient id="cpuFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--trojan-accent)" stopOpacity={.3}/><stop offset="100%" stopColor="var(--trojan-accent)" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#252830" strokeDasharray="3 6" vertical={false}/><XAxis dataKey="time" interval={Math.max(1, Math.floor(chartData.length / 6))} stroke="#686e78" tickLine={false} axisLine={false} fontSize={9}/><YAxis domain={[0,100]} stroke="#686e78" tickLine={false} axisLine={false} fontSize={9} unit="%"/><Tooltip contentStyle={{background:'#17191e',border:'1px solid #252830',borderRadius:4,fontSize:10}} formatter={(value: number) => [`${value.toFixed(1)}%`]}/><Area type="monotone" dataKey="cpu" stroke="var(--trojan-accent)" strokeWidth={2} fill="url(#cpuFill)" name="CPU usage" isAnimationActive animationDuration={1200} animationEasing="linear" dot={false}/><Area type="monotone" dataKey="memory" stroke="#20c987" strokeWidth={2} fill="none" name="Memory usage" isAnimationActive animationDuration={1200} animationEasing="linear" dot={false}/></AreaChart></ResponsiveContainer> : <div className="monitor-chart-empty">{unavailable}</div>}</div>
-        <div className="chart-legend">{live ? <><span><i className="red"/>CPU usage</span><span><i className="green"/>Memory usage</span><em>Last 2 minutes</em></> : <span>No live samples</span>}</div>
+      <article className="panel chart-panel"><PanelTitle title="CPU & Storage" eyebrow={live ? 'Live readings • 2 second refresh' : 'Live history unavailable'}><span className={live ? 'live-range' : 'monitor-state-label'}>{live ? 'LIVE' : 'WAITING'}</span></PanelTitle>
+        <div className="chart-wrap">{live && chartData.length > 0 ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData} margin={{top:12,right:8,left:-20,bottom:0}}><defs><linearGradient id="cpuFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--trojan-accent)" stopOpacity={.3}/><stop offset="100%" stopColor="var(--trojan-accent)" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#252830" strokeDasharray="3 6" vertical={false}/><XAxis dataKey="sampledAtUnixMs" type="number" domain={['dataMin', 'dataMax']} tickCount={6} tickFormatter={(value: number) => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })} stroke="#686e78" tickLine={false} axisLine={false} fontSize={9}/><YAxis domain={[0,100]} stroke="#686e78" tickLine={false} axisLine={false} fontSize={9} unit="%"/><Tooltip labelFormatter={(value: number) => new Date(value).toLocaleTimeString()} contentStyle={{background:'#17191e',border:'1px solid #252830',borderRadius:4,fontSize:10}} formatter={(value: number) => [`${value.toFixed(1)}%`]}/><Area type="monotone" dataKey="cpu" stroke="var(--trojan-accent)" strokeWidth={2} fill="url(#cpuFill)" name="CPU usage" isAnimationActive animationDuration={1200} animationEasing="linear" dot={false}/><Area type="monotone" dataKey="storage" stroke="#20c987" strokeWidth={2} fill="none" name="Disk used" isAnimationActive animationDuration={1200} animationEasing="linear" dot={false}/></AreaChart></ResponsiveContainer> : <div className="monitor-chart-empty">{unavailable}</div>}</div>
+        <div className="chart-legend">{live ? <><span><i className="red"/>CPU usage</span><span><i className="green"/>Disk used</span><em>Last 2 minutes</em></> : <span>No live samples</span>}</div>
       </article>
       <article className="panel system-info-panel"><PanelTitle title="This computer" eyebrow={live ? 'Read-only host details' : 'Monitor status'}/><div className="system-facts">
         <div><span>Host</span><b>{live?.hostName ?? 'Unavailable'}</b></div>
@@ -482,24 +524,27 @@ function StandardPage({ page, monitor, theme, onThemeChange }: { page: Page; mon
     return <ModulesPage key={page} monitor={monitor} initialSelected={initialSelected}/>
   }
   if (page === 'Terminal') return <TerminalPage/>
+  if (page === 'Code Playground') return <CodePlaygroundPage/>
+  if (page === 'API Playground') return <APIPlaygroundPage/>
+  if (page === 'Database Studio') return <DatabaseStudioPage/>
   if (page === 'UnfilteredAI') return <AIWorkbenchPage/>
   if (page === 'JSON Studio') return <JSONStudioPage/>
   if (page === 'Projects') return <ProjectsPage/>
+  if (page === 'Git Studio') return <GitStudioPage/>
+  if (page === 'Kali Tools') return <KaliToolsPage/>
+  if (page === 'Tor Browser') return <TorBrowserPage/>
   if (page === 'Taskbar') return <TaskbarPage monitor={monitor}/>
   if (page === 'Settings') return <SettingsPage theme={theme} onThemeChange={onThemeChange}/>
   return <UnavailableWorkspacePage page={page}/>
 }
 
 function UnavailableWorkspacePage({ page }: { page: Page }) {
-  const isKaliWorkspace = page === 'Kali Tools'
   return <>
-    <div className="page-heading"><div><p>{isKaliWorkspace ? 'PLANNED • NOT OPERATIONAL' : 'NATIVE SERVICE NOT CONFIGURED'}</p><h1>{page}</h1></div></div>
+    <div className="page-heading"><div><p>NATIVE SERVICE NOT CONFIGURED</p><h1>{page}</h1></div></div>
     <article className="panel unavailable-workspace">
       <ShieldCheck/>
-      <h2>{isKaliWorkspace ? 'Kali integration is planned' : 'Workspace ready for integration'}</h2>
-      <p>{isKaliWorkspace
-        ? 'No Kali environment is configured and no Kali commands or tools run here. This placeholder reserves a section for a future, explicitly configured integration.'
-        : 'This workspace is registered in TROJAN’s navigation, but its backend or provider has not been implemented yet. No results are simulated.'}</p>
+      <h2>Workspace ready for integration</h2>
+      <p>This workspace is registered in TROJAN’s navigation, but its backend or provider has not been implemented yet. No results are simulated.</p>
     </article>
   </>
 }
